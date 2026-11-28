@@ -70,6 +70,7 @@ func (m *Mods) startCompletionCmd(content string) tea.Cmd {
 	} else {
 		m.retryCheckpoint = nil
 		m.activityBlocks = nil
+		m.thoughtPanels = nil
 	}
 	m.beginTurn(len(m.Input) + len(content))
 

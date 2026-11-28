@@ -13,6 +13,7 @@ import (
 // the checkpoint only rolls back output from an incomplete model response.
 type completionCheckpoint struct {
 	activityBlocks          map[string][]activityRecord
+	thoughtPanels           map[string]thoughtPanel
 	output                  string
 	displayOutput           string
 	displayBlocks           map[string]string
@@ -47,6 +48,7 @@ func (m *Mods) saveCompletionCheckpoint(messages []proto.Message) {
 	m.transcript.Replace(messages)
 	m.retryCheckpoint = &completionCheckpoint{
 		activityBlocks:          cloneActivityBlocks(m.activityBlocks),
+		thoughtPanels:           maps.Clone(m.thoughtPanels),
 		output:                  m.Output,
 		displayOutput:           m.displayOutput,
 		displayBlocks:           maps.Clone(m.displayBlocks),
@@ -67,6 +69,7 @@ func (m *Mods) restoreCompletionOutput() {
 	m.displayOutputBuilder.WriteString(c.displayOutput)
 	m.displayBlocks = maps.Clone(c.displayBlocks)
 	m.activityBlocks = cloneActivityBlocks(c.activityBlocks)
+	m.thoughtPanels = maps.Clone(c.thoughtPanels)
 	m.toolResultBlocks = maps.Clone(c.toolResultBlocks)
 	m.displayBlockSeq = c.displayBlockSeq
 	m.renderDirty = true

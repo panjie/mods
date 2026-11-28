@@ -344,3 +344,31 @@ func TestCollapsedActivityKeepsExitDiagnostic(t *testing.T) {
 	expanded := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	require.Contains(t, expanded, "missing symbol")
 }
+
+func TestThoughtPanelFoldsBehindCtrlO(t *testing.T) {
+	withOutputTTY(t, true)
+	m := newTodoTestMods(t)
+	m.width, m.height = 80, 24
+	m.Thought = "consider the options\nchoose the second one"
+
+	m.flushThought()
+
+	require.Empty(t, m.activityBlocks, "a thinking block is not a tool activity record")
+	collapsed := ansi.Strip(m.glamOutput)
+	require.Contains(t, collapsed, "Thinking")
+	require.Contains(t, collapsed, "consider the options", "the summary keeps a one-line preview")
+	require.NotContains(t, collapsed, "choose the second one", "collapsed thinking hides the full reasoning")
+	require.Contains(t, m.activityHelp(), "Ctrl+O expand", "a lone thinking panel must offer the fold toggle")
+
+	m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+
+	expanded := ansi.Strip(m.glamOutput)
+	require.Contains(t, expanded, "choose the second one", "Ctrl+O reveals the full thinking panel")
+	require.Contains(t, m.activityHelp(), "Ctrl+O collapse")
+
+	// Retries restore the folded panel registry so the toggle keeps working.
+	m.saveCompletionCheckpoint(nil)
+	m.thoughtPanels = nil
+	m.restoreCompletionOutput()
+	require.Len(t, m.thoughtPanels, 1)
+}

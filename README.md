@@ -547,7 +547,11 @@ official endpoint may omit it. When web search is enabled, an endpoint with
 hosted search capability uses it automatically; other endpoints keep the
 existing local search behavior.
 
-`-t` / `--think` enables reasoning where supported. Exact effort values remain
+`-t` / `--think` enables reasoning where supported. In the interactive
+terminal each reasoning block folds into a one-line summary (size plus a
+first-line preview) that `Ctrl+O` expands into the full thinking panel, the
+same key that folds tool activity. Piped and `--format` output keeps the full
+thinking text. Exact effort values remain
 model- and provider-dependent, and unsupported configured values fail before the
 HTTP request. See [Provider details](docs/providers.md) for custom gateways,
 thinking controls, and per-provider behavior.
@@ -656,8 +660,10 @@ hide the working directory in the chat banner when sharing your screen.
 During a response, consecutive tool calls collapse into one summary line with
 the operation count plus success and failure counts. Failed calls are folded
 too: a short diagnostic stays on the collapsed line and the full output waits
-for expansion. When a folded group exists, `Ctrl+O` expands or collapses its
-individual status lines. Saved sessions retain the complete tool results.
+for expansion. Reasoning blocks from `--think` fold the same way into a
+one-line summary. When a folded group exists, `Ctrl+O` expands or collapses its
+individual status lines (and thinking panels). Saved sessions retain the
+complete tool results.
 `Ctrl+P` expands the plan, where Up/Down scrolls through steps. Press `Ctrl+P`
 again to return to the compact current-step view. These shortcuts yield to
 approval dialogs and input forms.

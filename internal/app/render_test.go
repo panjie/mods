@@ -131,7 +131,7 @@ func TestFlushThought(t *testing.T) {
 		require.Contains(t, m.Output, "> actual thought")
 	})
 
-	t.Run("tty display uses interaction panel while raw output stays stable", func(t *testing.T) {
+	t.Run("tty display folds thinking until expanded while raw output stays stable", func(t *testing.T) {
 		oldExportedIsOutputTTY := IsOutputTTY
 		IsOutputTTY = func() bool { return true }
 		defer func() {
@@ -157,9 +157,23 @@ func TestFlushThought(t *testing.T) {
 		require.NotContains(t, m.displayOutput, "**")
 		require.NotContains(t, m.displayOutput, "\n---\n")
 		plain := ansi.Strip(m.glamOutput)
+		require.Contains(t, plain, "Thinking")
+		require.Contains(t, plain, "24 chars", "collapsed summary should report the reasoning size")
+		require.Contains(t, plain, "deep thought", "collapsed summary should keep a one-line preview")
+		require.NotContains(t, plain, "second line", "collapsed summary must not spill the full reasoning")
+		require.NotContains(t, plain, "MODS_DISPLAY_BLOCK_")
+		require.NotContains(t, m.glamOutput, "💭")
+		require.True(t, m.hasFoldableActivity(), "a folded thinking panel must be expandable via Ctrl+O")
+
+		// Expanding the activity fold swaps the summary for the full panel.
+		m.activityExpanded = true
+		m.renderDirty = true
+		m.flushRender()
+		plain = ansi.Strip(m.glamOutput)
 		require.Contains(t, m.glamOutput, "│")
 		require.Contains(t, plain, "Thinking")
 		require.Contains(t, plain, "deep thought")
+		require.Contains(t, plain, "second line")
 		require.NotContains(t, plain, "MODS_DISPLAY_BLOCK_")
 		require.NotContains(t, m.glamOutput, "💭")
 	})

@@ -71,7 +71,11 @@ func (m *Mods) recordActivity(name, status, output string, err error) {
 
 // Only runs that actually fold can be expanded. Lone operations and pinned
 // skill loads already show their status and have no extra fold to reveal.
+// Collapsed thinking panels fold too: Ctrl+O reveals their reasoning.
 func (m *Mods) hasFoldableActivity() bool {
+	if len(m.thoughtPanels) > 0 {
+		return true
+	}
 	for _, records := range m.activityBlocks {
 		previous := false
 		for _, item := range records {

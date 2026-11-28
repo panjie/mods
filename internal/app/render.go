@@ -21,6 +21,7 @@ type outputRenderer struct {
 	planOffset           int
 	activityBlocks       map[string][]activityRecord
 	activityExpanded     bool
+	thoughtPanels        map[string]thoughtPanel
 	planExpanded         bool
 	Output               string
 	glamOutput           string
@@ -458,8 +459,8 @@ func (m *Mods) nextDisplayBlockMarker(block string) string {
 // count: the first record of a run opens a display block and registers its
 // marker as mergeable, and every subsequent consecutive record appends to
 // that block — so a run of any length keeps rendering its rail lines
-// adjacently. Multi-line blocks (Thinking/todo panels) are never registered
-// and never merge.
+// adjacently. Thinking and todo panels are never registered and never merge;
+// thinking folds through the Ctrl+O thought-panel registry instead.
 func (m *Mods) appendToolResultDisplayBlock(line string) {
 	if strings.Contains(line, "\n") { // defensive: never merge multi-line content
 		m.appendToOutputWithDisplayBlock("", line)
@@ -480,7 +481,7 @@ func (m *Mods) appendToolResultDisplayBlock(line string) {
 
 // trailingToolResultBlockMarker reports the marker of a mergeable tool-result
 // block ending the display stream as `marker line + exactly one blank line`.
-// Panels (Thinking etc.) are not registered and never merge.
+// Thinking panels are not registered and never merge.
 func (m *Mods) trailingToolResultBlockMarker() (string, bool) {
 	s := m.displayOutputBuilder.String()
 	if !strings.HasSuffix(s, "\n") {
@@ -598,6 +599,9 @@ func (m *Mods) replaceDisplayBlocks(rendered string) string {
 		if !ok {
 			continue
 		}
+		if panel, exists := m.thoughtPanels[marker]; exists {
+			block = m.renderThoughtPanel(panel.thought)
+		}
 		if records, exists := m.activityBlocks[marker]; exists {
 			block = m.renderActivity(records)
 		}
@@ -611,15 +615,53 @@ func (m *Mods) replaceDisplayBlocks(rendered string) string {
 }
 
 // flushThought renders the accumulated reasoning/thinking content before the
-// answer. Raw output keeps the explicit markdown separator for compatibility,
-// while the TTY display uses the same panel language as runtime prompts.
+// answer. Raw output keeps the explicit markdown separator for compatibility.
+// The TTY display folds the reasoning into a one-line summary — like completed
+// tool calls — and Ctrl+O expands it into the full interaction panel.
 func (m *Mods) flushThought() {
 	m.thoughtFlushed = true
 	thought := strings.TrimSpace(m.Thought)
 	if thought == "" {
 		return
 	}
-	m.appendToOutputWithDisplayBlock(thoughtMarkdown(thought), thoughtDisplayBlock(m.Styles.Interaction, m.width, thought))
+	if !IsOutputTTY() || m.Config.Raw {
+		m.appendToOutputWithDisplayBlock(thoughtMarkdown(thought), thoughtMarkdown(thought))
+		return
+	}
+	marker := m.appendToOutputWithDisplayBlock(thoughtMarkdown(thought), m.thoughtSummaryLine(thought))
+	if m.thoughtPanels == nil {
+		m.thoughtPanels = map[string]thoughtPanel{}
+	}
+	m.thoughtPanels[marker] = thoughtPanel{thought: thought}
+}
+
+// thoughtPanel remembers the reasoning text behind a display-block marker so
+// replaceDisplayBlocks can re-render it collapsed or expanded as Ctrl+O
+// toggles the shared activity fold.
+type thoughtPanel struct {
+	thought string
+}
+
+// renderThoughtPanel renders one thinking block for the current fold state:
+// a single rail summary line while collapsed, the full interaction panel once
+// expanded.
+func (m *Mods) renderThoughtPanel(thought string) string {
+	if m.activityExpanded {
+		return thoughtDisplayBlock(m.Styles.Interaction, m.width, thought)
+	}
+	return m.thoughtSummaryLine(thought)
+}
+
+// thoughtSummaryLine folds reasoning into one rail line, matching the
+// completed-tool-call summary style: a marker, the reasoning size, and the
+// first line as a preview so the user can tell whether it is worth expanding.
+func (m *Mods) thoughtSummaryLine(thought string) string {
+	width := max(1, m.toolResultStatusWidth())
+	line := fmt.Sprintf("✓ Thinking · %d chars", len([]rune(thought)))
+	if preview := OneLinePreview(thought); preview != "" {
+		line += "  ·  " + preview
+	}
+	return m.toolResultDisplayLine(ansi.Truncate(line, width, "…"))
 }
 
 // thoughtMarkdown formats reasoning content as a labelled markdown

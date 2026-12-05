@@ -520,7 +520,7 @@ func (m *Mods) toolResultCaller(registry *toolregistry.Registry, cfg *Config) pr
 		// review; a continuously changing target fails without retrying the tool.
 		for attempt := 0; ; attempt++ {
 			if err := m.reviewer.requestApproval(reviewerDeps{
-				ctx: ctx, commandEffect: effect,
+				ctx: ctx, callID: call.ID, commandEffect: effect,
 				accessIntent: prepared.intent, safeDirs: safeDirs,
 				redact: redact, executionRows: executionRows,
 				onDecision: func(trace approvalTrace) {

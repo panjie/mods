@@ -837,17 +837,17 @@ func TestOneShotRoleAssignments(t *testing.T) {
 	require.Equal(t, []string{"continue"}, sessionCompleteFlags, "flags taking a session id")
 
 	require.ElementsMatch(t, []string{"chatgpt-auth",
-		"help", "chat", "watch", "list-sessions", "list-roles", "list-prompts", "list-tools",
+		"help", "chat", "acp", "watch", "list-sessions", "list-roles", "list-prompts", "list-tools",
 		"list-skills", "list-mcps", "config", "settings", "dirs", "reset-settings",
 	}, flagNamesWithRole(roleNoArgs), "flags that make the invocation non-empty")
 
 	require.ElementsMatch(t, []string{"chatgpt-auth",
-		"list-sessions", "list-roles", "list-prompts", "list-tools", "list-skills",
+		"acp", "list-sessions", "list-roles", "list-prompts", "list-tools", "list-skills",
 		"list-mcps", "config", "settings", "dirs", "reset-settings",
 	}, flagNamesWithRole(roleBlocksChat), "flags that cannot be combined with --chat")
 
 	require.ElementsMatch(t, []string{"chatgpt-auth",
-		"list-sessions", "list-roles", "list-prompts", "list-tools", "list-skills",
+		"acp", "list-sessions", "list-roles", "list-prompts", "list-tools", "list-skills",
 		"list-mcps", "config", "settings", "dirs", "reset-settings",
 	}, flagNamesWithRole(roleBlocksAutoConfig), "flags that skip first-run auto configuration")
 

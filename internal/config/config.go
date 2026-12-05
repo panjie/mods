@@ -93,6 +93,7 @@ var Help = map[string]string{
 	"watch-max-requests": "Maximum provider rounds across setup, actions and summaries; transport retries use max-retries (default 100)",
 	"watch-max-turns":    "Maximum model turns including setup (default 10)",
 	"chat":               "Start a continuous session; press Ctrl+C to quit",
+	"acp":                "Serve the Agent Client Protocol over stdio for editors such as Zed (requires session saving)",
 	"list-sessions":      "Interactively browse, view, and delete saved sessions",
 	"theme":              "Theme to use in interactive forms and panels; valid choices are charm, catppuccin, dracula, and base16",
 	"nerd-font-glyphs":   "Use Nerd Font icons for radio/checkbox markers and status glyphs; requires a Nerd Font terminal font",
@@ -312,6 +313,7 @@ type Config struct {
 
 	// CLI-flag-only fields (one-shot operations, never persisted).
 	Chat           bool
+	ACP            bool
 	ShowHelp       bool
 	ResetSettings  bool
 	Version        bool

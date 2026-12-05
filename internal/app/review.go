@@ -18,6 +18,52 @@ import (
 
 var errReviewUnavailable = errors.New("tool execution requires review but interactive approval is unavailable")
 
+// ReviewRequest is the presentation payload an external approval transport
+// (such as ACP) receives. It carries the same redacted rows the terminal
+// review banner shows; authorization semantics stay in requestApproval.
+type ReviewRequest struct {
+	// ID is the provider tool-call ID, when known.
+	ID       string
+	Tool     string
+	Args     []byte
+	Headline string
+	Summary  string
+	Rows     []ui.InteractionRow
+}
+
+// ReviewDecision is the external transport's answer to a ReviewRequest.
+type ReviewDecision int
+
+const (
+	// ReviewDeny rejects this call only.
+	ReviewDeny ReviewDecision = iota
+	// ReviewApprove allows this call once.
+	ReviewApprove
+	// ReviewFullControl approves this call and switches the invocation to
+	// in-memory full control (the F choice), never persisting a rule.
+	ReviewFullControl
+)
+
+// ExternalReviewFunc replaces the terminal review prompt. It runs on the
+// tool-caller goroutine and must honor ctx cancellation. Returning an error
+// cancels the call without a denial reaching the model.
+type ExternalReviewFunc func(ctx context.Context, req ReviewRequest) (ReviewDecision, error)
+
+// WithExternalReview routes interactive approval through an external transport
+// instead of the terminal. The approval gate itself is unchanged.
+func WithExternalReview(fn ExternalReviewFunc) Option {
+	return func(options *newOptions) {
+		options.externalReview = fn
+	}
+}
+
+// WithReviewFullControl shares a specific in-memory full-control flag across
+// turns. ACP sessions use it so the F choice persists per session without ever
+// touching session storage.
+func WithReviewFullControl(ctx context.Context, flag *atomic.Bool) context.Context {
+	return context.WithValue(ctx, reviewSessionKey{}, flag)
+}
+
 type reviewOptionAction int
 
 const (
@@ -72,6 +118,7 @@ type toolReviewer struct {
 	raw                        bool
 	reviewAvailabilityKnown    bool
 	interactiveReviewAvailable bool
+	externalReview             ExternalReviewFunc
 }
 
 func newToolReviewer(cfg *Config) *toolReviewer {
@@ -114,6 +161,9 @@ func (r *toolReviewer) effectiveReviewMode() ReviewMode {
 }
 
 func (r *toolReviewer) canReviewInteractively() bool {
+	if r.externalReview != nil {
+		return true
+	}
 	if r.raw {
 		return false
 	}
@@ -389,6 +439,7 @@ func normalizeAccessIntentDirs(intent AccessIntent, cwd string) AccessIntent {
 // Command effects are supplied by the model and never independently classified.
 type reviewerDeps struct {
 	ctx           context.Context
+	callID        string
 	commandEffect toolregistry.CommandEffect
 	accessIntent  AccessIntent
 	safeDirs      []string
@@ -502,6 +553,9 @@ func (r *toolReviewer) requestApproval(deps reviewerDeps, name string, data []by
 		presentation: presentation,
 		resp:         respCh,
 	}
+	if r.externalReview != nil {
+		return r.requestExternalApproval(deps, item, &trace)
+	}
 	ch, done := r.snapshotSession()
 	if ch == nil {
 		trace.Source = "unavailable"
@@ -539,6 +593,39 @@ func (r *toolReviewer) requestApproval(deps reviewerDeps, name string, data []by
 		trace.Source = "cancelled"
 		trace.Detail = "while waiting for user"
 		return deps.ctx.Err()
+	}
+}
+
+// requestExternalApproval hands the redacted review payload to an external
+// transport (ACP). Denial and cancellation semantics match the terminal path;
+// the deferred trace in requestApproval still lets cancellation win.
+func (r *toolReviewer) requestExternalApproval(deps reviewerDeps, item toolReviewItem, trace *approvalTrace) error {
+	req := ReviewRequest{
+		ID:       deps.callID,
+		Tool:     item.name,
+		Args:     item.args,
+		Headline: item.presentation.headline,
+		Summary:  item.summary,
+		Rows:     item.presentation.rows,
+	}
+	decision, err := r.externalReview(deps.ctx, req)
+	if err != nil {
+		trace.Source = "external"
+		trace.Detail = "cancelled"
+		return err
+	}
+	trace.Source = "external"
+	switch decision {
+	case ReviewApprove:
+		trace.Detail = "approved"
+		return nil
+	case ReviewFullControl:
+		r.fullControlState().Store(true)
+		trace.Detail = "approved (full control)"
+		return nil
+	default:
+		trace.Detail = "denied"
+		return fmt.Errorf("execution denied by user for: %s", item.name)
 	}
 }
 

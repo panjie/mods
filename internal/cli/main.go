@@ -135,6 +135,9 @@ var (
 			if config.Watch != "" {
 				return runWatch(cmd.Context(), args, buildTeaProgramOptions())
 			}
+			if config.ACP {
+				return runACP(cmd.Context())
+			}
 			if config.Chat {
 				opts := buildTeaProgramOptions()
 				return runChat(cmd.Context(), args, opts)
@@ -179,6 +182,7 @@ func registerFlags(flags *pflag.FlagSet, c *Config, memprofileFlag *bool) {
 	regBool(flags, &c.ContinueLast, "continue-last", "c", false)
 	regBool(flags, &c.List, flagListSessions, "l", c.List)
 	regBool(flags, &c.Chat, flagChat, "", false)
+	regBool(flags, &c.ACP, flagACP, "", false)
 	regStr(flags, &c.Watch, "watch", "", "")
 	regStr(flags, &c.WatchMatch, "watch-match", "", "")
 	regStr(flags, &c.WatchTimeout, "watch-timeout", "", "30m")

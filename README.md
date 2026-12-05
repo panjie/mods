@@ -678,6 +678,12 @@ actions, ordinary approval checks and time/request limits. See
 when the terminal reports it distinctly from Enter. Each turn is saved to the
 same session so you can resume it later with `--continue`.
 
+`--acp` serves the [Agent Client Protocol](https://agentclientprotocol.com)
+over stdio so editors such as Zed can use Mods as a coding agent. Prompts,
+streaming output, tool progress, and approval requests travel through the
+editor; conversations persist as ordinary mods sessions. See
+[Editor integration with ACP](docs/acp.md) for setup and limits.
+
 While composing, press `Ctrl+V` or `Ctrl+Shift+V` to attach an image from the system clipboard
 (or paste text when no image is available). Images are captured immediately and
 shown as attachment labels; repeat to attach more, or press `Ctrl+X` (or `Alt+Backspace`) to

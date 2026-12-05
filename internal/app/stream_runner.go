@@ -110,6 +110,26 @@ func (r *streamRunner) messages() []proto.Message {
 	return r.stream.Messages()
 }
 
+// requestedToolCalls returns the tool calls in the assistant message that just
+// finished streaming. The committed transcript does not include them until
+// CallTools runs, so read the current round instead.
+func (r *streamRunner) requestedToolCalls() []proto.ToolCall {
+	type rounder interface{ Round() stream.Round }
+	c, ok := r.stream.(rounder)
+	if !ok {
+		return nil
+	}
+	messages := c.Round().Messages()
+	if len(messages) == 0 {
+		return nil
+	}
+	last := messages[len(messages)-1]
+	if last.Role != proto.RoleAssistant {
+		return nil
+	}
+	return last.ToolCalls
+}
+
 func (r *streamRunner) takeUsage() proto.TokenUsage {
 	if r == nil || r.stream == nil {
 		return proto.TokenUsage{}

@@ -158,6 +158,14 @@ type Mods struct {
 	userInput *userInputManager
 	secrets   *secrets.Store
 
+	// observer and skipStdin support headless transports (ACP): presentation
+	// events stream to the transport instead of a renderer, and stdin belongs
+	// to the protocol rather than prompt input. headlessOutput suppresses the
+	// raw-mode direct stdout flush so stdout stays protocol-only.
+	observer       TurnObserver
+	skipStdin      bool
+	headlessOutput bool
+
 	// skillCatalog contains installed skills from
 	// skills.ScanDirs(cfg.ResolveSkillsDirs()) at New() time.
 	skillCatalog []skills.Skill
@@ -206,6 +214,8 @@ func New(
 	requestCtx, requestCancel := context.WithCancel(ctx)
 	styles := ui.MakeStylesWithTheme(cfg.Theme, isDark)
 	styles.Interaction = ui.MakeInteractionStyles(cfg.Theme, isDark, ui.StaticBackgroundKnown())
+	reviewer := newSessionToolReviewer(ctx, cfg)
+	reviewer.externalReview = newOptions.externalReview
 	return &Mods{
 		Styles:              styles,
 		glam:                gr,
@@ -217,7 +227,10 @@ func New(
 		showOperationStatus: IsOutputTTY() && IsErrorTTY() && !cfg.Raw && !cfg.HideToolStatus,
 		db:                  db,
 		Config:              cfg,
-		reviewer:            newSessionToolReviewer(ctx, cfg),
+		reviewer:            reviewer,
+		observer:            newOptions.turnObserver,
+		skipStdin:           newOptions.skipStdin,
+		headlessOutput:      newOptions.headlessOutput,
 		userInput:           newUserInputManager(cfg),
 		secrets:             secrets.New(),
 		ctx:                 requestCtx,
@@ -426,6 +439,7 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.kind {
 		case streamEventChunk:
+			m.notifyChunk(msg.chunk)
 			if msg.chunk.Activity != "" {
 				m.setActiveOperation(msg.chunk.Activity)
 				if len(m.debugActivities) == 0 || m.debugActivities[len(m.debugActivities)-1] != msg.chunk.Activity {
@@ -441,6 +455,7 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, msg.runner.receiveCmd())
 			}
 		case streamEventToolCallsStart:
+			m.notifyToolCalls(msg.runner.requestedToolCalls())
 			cmds = append(cmds, m.startToolCalls(msg.runner)...)
 		case streamEventToolCalls:
 			return m, m.handleToolCallsDone(msg)
@@ -714,6 +729,7 @@ func (m *Mods) handleToolCallsDone(msg streamEventMsg) tea.Cmd {
 	completionStatus := ""
 	var outputCmds []tea.Cmd
 	for _, call := range msg.results {
+		m.notifyToolResult(call)
 		if call.Name == toolregistry.TodoWriteToolName && call.Err == nil {
 			if items := ui.TodoItemsFromArgs(call.Arguments); len(items) > 0 {
 				m.todoItems = items

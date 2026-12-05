@@ -12,7 +12,11 @@ import (
 type Option func(*newOptions)
 
 type newOptions struct {
-	selfHelpFlags []selfhelp.FlagGroup
+	selfHelpFlags  []selfhelp.FlagGroup
+	turnObserver   TurnObserver
+	externalReview ExternalReviewFunc
+	skipStdin      bool
+	headlessOutput bool
 }
 
 // WithSelfHelpCLI supplies a snapshot of the live visible CLI registry.

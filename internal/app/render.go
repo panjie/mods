@@ -69,6 +69,10 @@ func (m *Mods) View() tea.View {
 }
 
 func (m *Mods) viewContent() string {
+	if m.headlessOutput {
+		// The transport owns stdout; presentation goes through the observer.
+		return ""
+	}
 	//nolint:exhaustive
 	switch m.state {
 	case errorState:
@@ -417,6 +421,9 @@ func (m *Mods) appendToOutputWithDisplay(raw, display string) {
 	m.displayOutputBuilder.WriteString(display)
 	m.displayOutput = m.displayOutputBuilder.String()
 	if !IsOutputTTY() || m.Config.Raw {
+		if m.headlessOutput {
+			return
+		}
 		m.contentMutex.Lock()
 		m.content = append(m.content, raw)
 		m.contentMutex.Unlock()

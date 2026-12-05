@@ -100,6 +100,7 @@ var flagCategorySpecs = []flagCategorySpec{
 			{Name: "watch-max-requests", ValueName: "COUNT"},
 			{Name: "watch-max-turns", ValueName: "COUNT"},
 			{Name: flagChat, Set: func() bool { return config.Chat }, Role: roleNoArgs},
+			{Name: flagACP, Set: func() bool { return config.ACP }, Role: roleNoArgs | roleBlocksChat | roleBlocksAutoConfig},
 			{Name: "think", Short: "t"},
 			{Name: flagContinue, ValueName: "SESSION", Short: "C", Role: roleExclusive | roleSessionComplete},
 			{Name: flagContinueLast, Short: "c", Role: roleExclusive},
@@ -186,6 +187,7 @@ const (
 	flagSettings      = "settings"
 	flagListSessions  = "list-sessions"
 	flagChat          = "chat"
+	flagACP           = "acp"
 	flagContinue      = "continue"
 	flagContinueLast  = "continue-last"
 	flagResetSettings = "reset-settings"

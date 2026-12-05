@@ -77,6 +77,10 @@ func (m *Mods) findReadID(in string) (*Session, error) {
 }
 
 func (m *Mods) readStdinCmd() tea.Msg {
+	if m.skipStdin {
+		debug.Printf("Stdin: owned by external transport, no prompt input read")
+		return completionInput{""}
+	}
 	if !IsInputTTY() {
 		reader := bufio.NewReader(os.Stdin)
 		stdinBytes, err := m.readLimitedStdin(reader)

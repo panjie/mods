@@ -81,21 +81,25 @@ func TestUserInputValidation(t *testing.T) {
 		{Question: "Bad", Kind: "unknown"},
 		{Question: "Form", Kind: "form"},
 		{Question: "Form", Kind: "form", Fields: []UserInputField{}},
-		{Question: "Form", Kind: "form", Options: []string{"x"}, Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "bad key", Label: "A", Kind: "text"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "1up", Label: "A", Kind: "text"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text"}}},
+		{Question: "Secret", Kind: "secret", Default: "pre-filled", Target: UserInputTarget{Tool: "x", Path: "/y"}},
+		{Question: "Pick", Kind: "select", Options: []string{"one", "two"}, Default: "three"},
+		{Question: "Pick", Kind: "select", Options: []string{"one", "two"}, Placeholder: "hint"},
+		{Question: "Form", Kind: "form", Options: []string{"x"}, Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "bad key", Label: "A", Kind: "text"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "1up", Label: "A", Kind: "text"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "", Kind: "text"}, {Key: "b", Label: "B", Kind: "text"}}},
 		{Question: "Form", Kind: "form", Fields: []UserInputField{
 			{Key: "a", Label: "A", Kind: "text"},
 			{Key: "a", Label: "A2", Kind: "text"},
 		}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "secret"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "select"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "select", Options: []string{"only"}}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "multiselect", Options: []string{"only"}}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "secret"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "select"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "select", Options: []string{"only"}}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "multiselect", Options: []string{"only"}}, {Key: "b", Label: "B", Kind: "text"}}},
 		{Question: "Text", Kind: "text", AllowCustom: boolPtr(false)},
 		{Question: "Pick", Kind: "multiselect", Options: []string{"one", "two"}, AllowCustom: boolPtr(false)},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text", Target: UserInputTarget{Tool: "x", Path: "/y"}}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text", Target: UserInputTarget{Tool: "x", Path: "/y"}}, {Key: "b", Label: "B", Kind: "text"}}},
 		{Question: "Text", Kind: "text", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text"}}},
 		{Question: "multi\nline", Kind: "text"},
 		{Question: strings.Repeat("x", maxUserInputQuestionRunes+1), Kind: "text"},
@@ -104,9 +108,9 @@ func TestUserInputValidation(t *testing.T) {
 		{Question: "Pick", Kind: "select", Options: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}},
 		{Question: "Pick", Kind: "multiselect", Options: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}},
 		{Question: "Confirm:\n" + strings.Repeat("x", maxUserInputMultiLineQuestionRunes), Kind: "select", Options: []string{"yes", "no"}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: strings.Repeat("x", maxUserInputLabelRunes+1), Kind: "text"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "two\nlines", Kind: "text"}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text", Placeholder: strings.Repeat("x", maxUserInputPlaceholderRunes+1)}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: strings.Repeat("x", maxUserInputLabelRunes+1), Kind: "text"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "two\nlines", Kind: "text"}, {Key: "b", Label: "B", Kind: "text"}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text", Placeholder: strings.Repeat("x", maxUserInputPlaceholderRunes+1)}, {Key: "b", Label: "B", Kind: "text"}}},
 		{Question: "哪个环节失败？1 是交叉编译 mods.exe？2 是实机运行失败？3 其他？", Kind: "text"},
 		{Question: "Pick: 1. cross-compile 2. run on Windows 3. other", Kind: "text"},
 		{Question: "选一个 ①WSL ②虚拟机 ③容器", Kind: "text"},
@@ -150,22 +154,30 @@ func TestUserInputValidation(t *testing.T) {
 }
 
 func TestUserInputFormValidation(t *testing.T) {
-	// Mixed form: text + secret + select + multiselect + optional.
+	// Mixed form: text + secret + select + multiselect + optional + defaults.
 	require.NoError(t, validateUserInputRequest(UserInputRequest{
 		Question: "Sign in",
 		Kind:     "form",
 		Fields: []UserInputField{
-			{Key: "username", Label: "Username", Kind: "text", Placeholder: "you@example.com"},
+			{Key: "username", Label: "Username", Kind: "text", Default: "alice", Placeholder: "you@example.com"},
 			{Key: "password", Label: "Password", Kind: "secret", Target: UserInputTarget{Tool: "acme_login", Path: "/password"}},
-			{Key: "scope", Label: "Scope", Kind: "select", Options: []string{"machine", "session"}},
+			{Key: "scope", Label: "Scope", Kind: "select", Options: []string{"machine", "session"}, Default: "session"},
 			{Key: "checks", Label: "Checks", Kind: "multiselect", Options: []string{"tests", "lint"}, Optional: true},
 		},
 	}))
-	// Select supports allow_custom=false for fixed binary choices.
+	// Top-level text supports default and placeholder.
+	require.NoError(t, validateUserInputRequest(UserInputRequest{
+		Question:    "Download directory?",
+		Kind:        "text",
+		Default:     `C:\Users\alice\Downloads`,
+		Placeholder: `C:\path\to\dir`,
+	}))
+	// Select supports allow_custom=false and default option.
 	require.NoError(t, validateUserInputRequest(UserInputRequest{
 		Question:    "Proceed?",
 		Kind:        "select",
 		Options:     []string{"Yes", "No"},
+		Default:     "No",
 		AllowCustom: boolPtr(false),
 	}))
 

@@ -29,13 +29,13 @@ const (
 const userInputToolDescription = "Pause and ask the local terminal user one necessary question or a short form of related fields. " +
 	"Call this tool, not assistant text, when a tool workflow needs missing user input. " +
 	"Use it early when the user reports a symptom without the screen, action, or expected result; ask before investigating. " +
-	"Keep it compact: most questions are one short single-line sentence with no preamble; select and multiselect may use a multi-line question when an enumerated list must be shown in full, such as an approval checklist with one item per line. Field labels are 1-3 words; only form fields have a placeholder for examples or hints. " +
+	"Keep it compact: most questions are one short single-line sentence with no preamble; select and multiselect may use a multi-line question when an enumerated list must be shown in full, such as an approval checklist with one item per line. Field labels are 1-3 words; use default to pre-fill a likely value (user can press Enter to accept) and placeholder only for empty format hints. " +
 	"Use kind=text, select, multiselect, secret, or form. Use kind=multiselect when one or more choices may be selected. " +
 	"Prefer select or multiselect with 2-10 concise options over free text whenever the choices are enumerable. " +
 	"Single select includes a local custom-answer entry unless allow_custom=false; do not add an Other option yourself. " +
 	"Never enumerate numbered options inside the question; pass them as an options array with kind=select. " +
 	"Use kind=secret for passwords, tokens, cookies, or other credentials; never request a secret as ordinary text. " +
-	"Use kind=form only when related fields belong together, such as a username plus password; otherwise ask the single most important field. " +
+	"Every question asked in question must have a matching input control: use kind=form (2-8 fields) whenever asking 2+ related questions together (e.g. username + password, or path + sort criterion); for a single question use text/select/multiselect/secret. " +
 	"For shell credentials, request the secret with a target path under /secret_env/NAME for shell_run or powershell_run; after this tool returns a secret_ref, pass that opaque value unchanged in the downstream tool's secret_env map and reference the environment variable in the command. " +
 	"Complete form example: {\"question\":\"OA login\",\"kind\":\"form\",\"fields\":[{\"key\":\"username\",\"label\":\"Username\",\"kind\":\"text\"},{\"key\":\"password\",\"label\":\"Password\",\"kind\":\"secret\",\"target\":{\"tool\":\"powershell_run\",\"path\":\"/secret_env/OA_PASSWORD\"}}]}. " +
 	"If the response contains form.password.secret_ref=\"mods-secret://...\" and form.username.answer=\"alice\", call powershell_run with {\"command\":\"oa-cli --user alice\",\"secret_env\":{\"OA_PASSWORD\":\"mods-secret://...\"}} and read the password from $env:OA_PASSWORD."
@@ -51,6 +51,8 @@ type UserInputRequest struct {
 	Options     []string         `json:"options,omitempty"`
 	AllowCustom *bool            `json:"allow_custom,omitempty"`
 	Multiline   bool             `json:"multiline,omitempty"`
+	Default     string           `json:"default,omitempty"`
+	Placeholder string           `json:"placeholder,omitempty"`
 	Target      UserInputTarget  `json:"target,omitempty"`
 	Fields      []UserInputField `json:"fields,omitempty"`
 }
@@ -69,6 +71,7 @@ type UserInputField struct {
 	Options     []string        `json:"options,omitempty"`
 	Multiline   bool            `json:"multiline,omitempty"`
 	Optional    bool            `json:"optional,omitempty"`
+	Default     string          `json:"default,omitempty"`
 	Target      UserInputTarget `json:"target,omitempty"`
 	Placeholder string          `json:"placeholder,omitempty"`
 }
@@ -123,11 +126,11 @@ func RegisterUserInput(registry *Registry, handler UserInputHandler) error {
 			InputSchema: objectSchema(map[string]any{
 				"question": map[string]any{
 					"type": "string", "maxLength": maxUserInputMultiLineQuestionRunes,
-					"description": fmt.Sprintf("Single-line questions: at most %d Unicode characters, for every kind. Only select and multiselect questions containing newlines may use up to %d characters for an itemized checklist. No preamble; put selectable answers in options. There is no top-level placeholder.", maxUserInputQuestionRunes, maxUserInputMultiLineQuestionRunes),
+					"description": fmt.Sprintf("Single-line questions: at most %d Unicode characters, for every kind. Only select and multiselect questions containing newlines may use up to %d characters for an itemized checklist. No preamble; put selectable answers in options.", maxUserInputQuestionRunes, maxUserInputMultiLineQuestionRunes),
 				},
 				"kind": map[string]any{
 					"type": "string", "enum": []string{"text", "select", "multiselect", "secret", "form"},
-					"description": "text for free-form input, select for one choice, multiselect for one or more choices, secret for a masked credential, form for multiple related fields at once.",
+					"description": "text for free-form input, select for one choice, multiselect for one or more choices, secret for a masked credential, form for 2+ related fields at once.",
 				},
 				"options": map[string]any{
 					"type": "array", "minItems": 2, "maxItems": maxUserInputOptionCount,
@@ -136,6 +139,14 @@ func RegisterUserInput(registry *Registry, handler UserInputHandler) error {
 				},
 				"allow_custom": booleanProp("For select: include a custom-answer entry (default true); set false for fixed choices."),
 				"multiline":    booleanProp("Allow Ctrl+J newlines for text input."),
+				"default": map[string]any{
+					"type": "string", "maxLength": maxUserInputOptionRunes,
+					"description": "Pre-filled value for text (user can press Enter to accept) or initial option for select.",
+				},
+				"placeholder": map[string]any{
+					"type": "string", "maxLength": maxUserInputPlaceholderRunes,
+					"description": "Optional single-line empty hint for text input.",
+				},
 				"target": map[string]any{
 					"type":        "object",
 					"description": "Required for secret. Binds the secret to one future tool argument.",
@@ -147,8 +158,8 @@ func RegisterUserInput(registry *Registry, handler UserInputHandler) error {
 				},
 				"fields": map[string]any{
 					"type":        "array",
-					"description": "Required for form. 1 to 8 fields collected together in one dialog.",
-					"minItems":    1,
+					"description": "Required for form. 2 to 8 fields (one per question asked) collected together.",
+					"minItems":    2,
 					"maxItems":    maxFormFields,
 					"items": map[string]any{
 						"type":     "object",
@@ -175,6 +186,10 @@ func RegisterUserInput(registry *Registry, handler UserInputHandler) error {
 							},
 							"multiline": booleanProp("Allow Ctrl+J newlines when field kind=text."),
 							"optional":  booleanProp("Allow leaving this field empty."),
+							"default": map[string]any{
+								"type": "string", "maxLength": maxUserInputOptionRunes,
+								"description": "Pre-filled value for text or initial option for select.",
+							},
 							"placeholder": map[string]any{
 								"type": "string", "maxLength": maxUserInputPlaceholderRunes,
 								"description": "Optional single-line hint shown when the field is empty; put examples here.",
@@ -228,12 +243,12 @@ func validateUserInputRequest(req UserInputRequest) error {
 		return fmt.Errorf("%s input does not accept allow_custom", req.Kind)
 	}
 	if req.Kind == "form" {
-		return validateFormFields(req.Fields, req.Options, req.Multiline, req.Target)
+		return validateFormFields(req.Fields, req.Options, req.Multiline, req.Default, req.Placeholder, req.Target)
 	}
 	if len(req.Fields) != 0 {
 		return fmt.Errorf("%s input does not accept fields", req.Kind)
 	}
-	return validateInputKind(req.Kind, req.Options, req.Multiline, req.Target)
+	return validateInputKind(req.Kind, req.Options, req.Multiline, req.Default, req.Placeholder, req.Target)
 }
 
 // validateUserInputQuestion keeps the question compact for most kinds while
@@ -290,13 +305,30 @@ func questionEnumeratesOptions(question string) bool {
 	return matches >= 2
 }
 
-// validateInputKind enforces the per-kind option/multiline/target rules shared
-// by the top-level single-field request and each form field.
-func validateInputKind(kind string, options []string, multiline bool, target UserInputTarget) error {
+// validateInputKind enforces the per-kind option/multiline/default/placeholder/target
+// rules shared by the top-level single-field request and each form field.
+func validateInputKind(kind string, options []string, multiline bool, defaultVal, placeholder string, target UserInputTarget) error {
+	if placeholder != "" {
+		if kind != "text" {
+			return fmt.Errorf("%s input does not accept placeholder", kind)
+		}
+		if err := validateSingleLine("placeholder", placeholder, maxUserInputPlaceholderRunes); err != nil {
+			return err
+		}
+	}
 	switch kind {
 	case "text":
 		if len(options) != 0 || target.Tool != "" || target.Path != "" {
 			return fmt.Errorf("text input does not accept options or target")
+		}
+		if defaultVal != "" {
+			if multiline {
+				if utf8.RuneCountInString(defaultVal) > maxUserInputOptionRunes {
+					return fmt.Errorf("default must be at most %d characters", maxUserInputOptionRunes)
+				}
+			} else if err := validateSingleLine("default", defaultVal, maxUserInputOptionRunes); err != nil {
+				return err
+			}
 		}
 	case "select", "multiselect":
 		if multiline || target.Tool != "" || target.Path != "" {
@@ -318,9 +350,17 @@ func validateInputKind(kind string, options []string, multiline bool, target Use
 			}
 			seen[option] = true
 		}
+		if defaultVal != "" {
+			if kind != "select" {
+				return fmt.Errorf("%s input does not accept default", kind)
+			}
+			if !seen[defaultVal] {
+				return fmt.Errorf("select default %q must match one of options", defaultVal)
+			}
+		}
 	case "secret":
-		if multiline || len(options) != 0 {
-			return fmt.Errorf("secret input does not accept multiline or options")
+		if multiline || len(options) != 0 || defaultVal != "" {
+			return fmt.Errorf("secret input does not accept multiline, options, or default")
 		}
 		if target.Tool == "" || target.Path == "" || target.Path[0] != '/' {
 			return fmt.Errorf("secret input requires a target tool and RFC 6901 path")
@@ -331,12 +371,12 @@ func validateInputKind(kind string, options []string, multiline bool, target Use
 	return nil
 }
 
-func validateFormFields(fields []UserInputField, options []string, multiline bool, target UserInputTarget) error {
-	if len(options) != 0 || target.Tool != "" || target.Path != "" || multiline {
-		return fmt.Errorf("form input does not accept options, target, or multiline")
+func validateFormFields(fields []UserInputField, options []string, multiline bool, defaultVal, placeholder string, target UserInputTarget) error {
+	if len(options) != 0 || target.Tool != "" || target.Path != "" || multiline || defaultVal != "" || placeholder != "" {
+		return fmt.Errorf("form input does not accept top-level options, target, default, placeholder, or multiline")
 	}
-	if len(fields) == 0 {
-		return fmt.Errorf("form input requires at least one field")
+	if len(fields) < 2 {
+		return fmt.Errorf("form input requires at least 2 fields; use text/select/multiselect/secret for one question, or add one field per question in form")
 	}
 	if len(fields) > maxFormFields {
 		return fmt.Errorf("form input supports at most %d fields", maxFormFields)
@@ -362,7 +402,7 @@ func validateFormFields(fields []UserInputField, options []string, multiline boo
 				return err
 			}
 		}
-		if err := validateInputKind(field.Kind, field.Options, field.Multiline, field.Target); err != nil {
+		if err := validateInputKind(field.Kind, field.Options, field.Multiline, field.Default, field.Placeholder, field.Target); err != nil {
 			return fmt.Errorf("field %d (%s): %w", i+1, field.Key, err)
 		}
 		if field.Kind == "secret" {

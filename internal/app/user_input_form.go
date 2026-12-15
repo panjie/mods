@@ -16,7 +16,7 @@ import (
 
 const (
 	formLabelColMin             = 8
-	formLabelColMax             = 16
+	formLabelColMax             = 24
 	formExpandedChoiceMaxLines  = 6
 	formMultilineFieldMaxHeight = 4
 )
@@ -53,13 +53,27 @@ func newFormInputPrompt(req toolregistry.UserInputRequest, nerd bool) (*formInpu
 		case "secret":
 			state.secret = newTextinputSecret()
 		case "select":
-			state.choice = choiceListModel{count: len(f.Options)}
+			initial := 0
+			if f.Default != "" {
+				for idx, opt := range f.Options {
+					if opt == f.Default {
+						initial = idx
+						break
+					}
+				}
+			}
+			state.choice = choiceListModel{count: len(f.Options), cursor: initial}
 		case "multiselect":
 			state.choice = choiceListModel{count: len(f.Options)}
 			state.checked = make([]bool, len(f.Options))
 		default:
 			state.text = newTextareaSingleLine(f.Multiline)
 			state.text.Placeholder = f.Placeholder
+			if f.Default != "" {
+				state.text.SetValue(f.Default)
+				state.text.CursorEnd()
+				syncTextareaHeight(&state.text, f.Multiline, formMultilineFieldMaxHeight)
+			}
 		}
 		p.fields[i] = state
 	}
@@ -295,30 +309,36 @@ func formMultiValues(state *userFormFieldState) []string {
 }
 
 // formLabelColumn sizes the inline label column from the actual labels,
-// clamped between formLabelColMin and formLabelColMax so short forms stay
-// compact while wider labels still render inline when possible.
-func formLabelColumn(fields []userFormFieldState) int {
+// clamped so short forms stay compact, medium labels stay inline on wide
+// terminals, and narrow terminals still leave room for the value column.
+func formLabelColumn(fields []userFormFieldState, innerWidth int) int {
 	maxWidth := 0
 	for i := range fields {
 		if w := lipgloss.Width(fields[i].field.Label); w > maxWidth {
 			maxWidth = w
 		}
 	}
-	return min(max(maxWidth, formLabelColMin), formLabelColMax)
+	colCap := formLabelColMax
+	if innerWidth > 0 {
+		colCap = min(colCap, max(formLabelColMin, innerWidth/3))
+	}
+	return min(max(maxWidth, formLabelColMin), colCap)
 }
 
 func (p *formInputPrompt) render(panel interactionPanel, innerWidth, maxHeight int, styles ui.InteractionStyles, width int) ui.CursorView {
 	if len(p.fields) > 1 {
 		panel.Meta = fmt.Sprintf("Field %d/%d", p.focus+1, len(p.fields))
 	}
-	labelCol := formLabelColumn(p.fields)
+	labelCol := formLabelColumn(p.fields, innerWidth)
 	choiceMaxLines := formExpandedChoiceMaxLines
 	if maxHeight > 0 {
 		// Leave room for chrome + other fields' single-line rows.
-		avail := maxHeight - 6 - max(0, len(p.fields)-1)
+		avail := maxHeight - 7 - max(0, len(p.fields)-1)
 		choiceMaxLines = max(3, min(formExpandedChoiceMaxLines, avail))
 	}
-	body := make([]string, 0, len(p.fields)*2+choiceMaxLines)
+	body := make([]string, 0, len(p.fields)*2+choiceMaxLines+1)
+	// Separate the question headline from the form fields with a blank row.
+	body = append(body, "")
 	var cursor *tea.Cursor
 	cursorBody := -1
 	for i := range p.fields {
@@ -407,7 +427,9 @@ func renderFormField(state *userFormFieldState, focused, missing, nerd bool, inn
 
 func renderFormStackedField(state *userFormFieldState, focused, missing bool, innerWidth int, requiredSuffix string, styles ui.InteractionStyles) ([]string, *tea.Cursor, int) {
 	labelLine := ansi.Truncate(state.field.Label, max(1, innerWidth), "…")
-	if !focused {
+	if focused {
+		labelLine = styles.OptionActive.Render(labelLine)
+	} else {
 		labelLine = styles.Label.Render(labelLine)
 	}
 	focusedPrefix := "  " + styles.Cursor.Render("›") + " "

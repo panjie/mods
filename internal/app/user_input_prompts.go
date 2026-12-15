@@ -41,9 +41,9 @@ func newUserInputPrompt(req toolregistry.UserInputRequest, nerd bool) (userInput
 	case "multiselect":
 		return newMultiSelectInputPrompt(req, nerd), nil
 	case "secret":
-		return newTextInputPrompt(true, false)
+		return newTextInputPrompt(true, false, "", "")
 	default:
-		return newTextInputPrompt(false, req.Multiline)
+		return newTextInputPrompt(false, req.Multiline, req.Default, req.Placeholder)
 	}
 }
 
@@ -288,13 +288,19 @@ type textInputPrompt struct {
 	missing    bool
 }
 
-func newTextInputPrompt(secretMode, multiline bool) (*textInputPrompt, tea.Cmd) {
+func newTextInputPrompt(secretMode, multiline bool, defaultVal, placeholder string) (*textInputPrompt, tea.Cmd) {
 	p := &textInputPrompt{secretMode: secretMode, multiline: multiline}
 	if secretMode {
 		p.secret = newTextinputSecret()
 		return p, p.secret.Focus()
 	}
 	p.text = newTextareaSingleLine(multiline)
+	p.text.Placeholder = placeholder
+	if defaultVal != "" {
+		p.text.SetValue(defaultVal)
+		p.text.CursorEnd()
+		syncTextareaHeight(&p.text, multiline, maxMultilineTextareaHeight)
+	}
 	return p, p.text.Focus()
 }
 
@@ -365,12 +371,12 @@ func (p *textInputPrompt) render(panel interactionPanel, innerWidth, maxHeight i
 		}
 		panel.Actions = actions
 	}
-	panel.Body = []string{input.Content}
+	panel.Body = []string{"", input.Content}
 	if p.missing {
 		panel.Body = append(panel.Body, "  "+styles.Warning.Render("Enter a value before submitting"))
 	}
 	panel.Cursor = input.Cursor
-	panel.CursorBody = 0
+	panel.CursorBody = 1
 	return ui.RenderInteractionPanelView(styles, width, panel)
 }
 
@@ -397,10 +403,19 @@ func newSelectInputPrompt(req toolregistry.UserInputRequest) *selectInputPrompt 
 	if allowCustom {
 		total++
 	}
+	initial := 0
+	if req.Default != "" {
+		for i, opt := range opts {
+			if opt == req.Default {
+				initial = i
+				break
+			}
+		}
+	}
 	return &selectInputPrompt{
 		options:     opts,
 		allowCustom: allowCustom,
-		list:        choiceListModel{count: total},
+		list:        choiceListModel{count: total, cursor: initial},
 	}
 }
 

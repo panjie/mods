@@ -1439,3 +1439,62 @@ func TestUserInputNonEditableAllowsContextKeys(t *testing.T) {
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyPgUp})
 	require.False(t, handled, "pgup must pass through while navigating choices")
 }
+
+func TestUserInputDefaultPrefillAcceptedOnEnter(t *testing.T) {
+	// Top-level text default can be accepted directly with Enter.
+	manager := newUserInputManager(&Config{})
+	response := make(chan userInputResult, 1)
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req: toolregistry.UserInputRequest{
+			Question: "Download directory?", Kind: "text",
+			Default: `C:\Users\alice\Downloads`,
+		},
+		resp: response,
+	}})
+	rendered := ansi.Strip(manager.render(80, makeStyles(true).Interaction))
+	require.Contains(t, rendered, `C:\Users\alice\Downloads`)
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Equal(t, `C:\Users\alice\Downloads`, (<-response).value)
+
+	// Top-level select default moves initial cursor to the matching option.
+	response = make(chan userInputResult, 1)
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req: toolregistry.UserInputRequest{
+			Question: "Sort by?", Kind: "select",
+			Options: []string{"modification time", "creation time"},
+			Default: "creation time",
+		},
+		resp: response,
+	}})
+	require.Equal(t, 1, manager.prompt.(*selectInputPrompt).list.cursor)
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Equal(t, "creation time", (<-response).value)
+
+	// Form keeps a blank row between question and fields, renders medium labels
+	// inline on wide terminals, and pre-fills defaults.
+	response = make(chan userInputResult, 1)
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req: toolregistry.UserInputRequest{
+			Question: "Confirm download cleanup settings", Kind: "form",
+			Fields: []toolregistry.UserInputField{
+				{Key: "dir", Label: "Download directory", Kind: "text", Default: `C:\Users\alice\Downloads`},
+				{Key: "sort", Label: "Oldest by", Kind: "select", Options: []string{"modification time", "creation time"}, Default: "creation time"},
+			},
+		},
+		resp: response,
+	}})
+	lines := strings.Split(ansi.Strip(manager.render(100, makeStyles(true).Interaction)), "\n")
+	qIdx := lineIndexContaining(lines, "Confirm download cleanup settings")
+	dirIdx := lineIndexContaining(lines, "Download directory")
+	require.Greater(t, qIdx, -1)
+	require.Equal(t, qIdx+2, dirIdx, "blank spacer row must separate question from form fields")
+	require.Contains(t, lines[dirIdx], `C:\Users\alice\Downloads`, "18-char label must stay inline on wide terminals")
+
+	// Enter advances from field 0 (pre-filled) to field 1, then Enter submits.
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Equal(t, 1, manager.prompt.(*formInputPrompt).focus)
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	res := <-response
+	require.Equal(t, `C:\Users\alice\Downloads`, res.form["dir"])
+	require.Equal(t, "creation time", res.form["sort"])
+}

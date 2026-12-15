@@ -75,26 +75,35 @@ func TestUserInputManagerMultiselectRoundTrip(t *testing.T) {
 	}()
 	manager.handleStartMsg(start().(userInputStartMsg))
 
-	// Empty selections cannot be submitted.
+	// Empty selections cannot be submitted and show a warning hint.
 	handled, _ := manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	require.True(t, handled)
 	require.True(t, manager.isPending())
+	require.Contains(t, ansi.Strip(manager.render(80, makeStyles(true).Interaction)), "Select at least one option")
 
-	// Select docs first, then tests. Results must retain original option order.
+	mp := manager.prompt.(*multiSelectInputPrompt)
+	// Initial cursor lands on the first real option (no virtual Select all row).
+	require.Equal(t, 0, mp.list.cursor)
+
+	// Select docs first via up-wrap, then tests via Tab-wrap. Results retain option order.
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	require.Equal(t, 3, manager.selected, "up wraps to the last real option")
+	require.Equal(t, 2, mp.list.cursor, "up wraps to the last real option")
 	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	require.Equal(t, 0, manager.selected, "tab wraps to the select-all row")
-	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	require.Equal(t, 1, manager.selected, "tab advances to the first real option")
+	require.Equal(t, 0, mp.list.cursor, "tab wraps to the first real option")
 	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
 
-	// Toggle tests off and back on to cover deselection.
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	require.False(t, manager.checked[0])
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	require.True(t, manager.checked[0])
+	// Shift+Tab wraps backwards cleanly.
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	require.Equal(t, 2, mp.list.cursor)
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	require.Equal(t, 0, mp.list.cursor)
+
+	// Toggle tests off and back on via digit key "1" to cover quick toggle.
+	manager.handleKey(tea.KeyPressMsg{Code: '1', Text: "1"})
+	require.False(t, mp.checked[0])
+	manager.handleKey(tea.KeyPressMsg{Code: '1', Text: "1"})
+	require.True(t, mp.checked[0])
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	select {
@@ -119,50 +128,53 @@ func TestUserInputMultiselectRenderAndCancel(t *testing.T) {
 		resp: response,
 	}})
 
-	// Space on the virtual first row selects and clears every real option.
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	require.Equal(t, []bool{true, true}, manager.checked)
+	mp := manager.prompt.(*multiSelectInputPrompt)
+
+	// Initial state starts on the first real option with 0/2 selected in the header.
+	initialView := ansi.Strip(manager.render(80, makeStyles(true).Interaction))
+	require.Contains(t, initialView, "0/2 selected")
+	require.Contains(t, initialView, "❯ 1. [ ] tests")
+	require.Contains(t, initialView, "  2. [ ] lint")
+
+	// Shortcut A selects all and updates the header counter and action hint.
+	manager.handleKey(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	require.Equal(t, []bool{true, true}, mp.checked)
 	allView := ansi.Strip(manager.render(80, makeStyles(true).Interaction))
-	require.Contains(t, allView, "[x] Select all")
+	require.Contains(t, allView, "2/2 selected")
 	require.Contains(t, allView, "[x] tests")
 	require.Contains(t, allView, "[x] lint")
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	require.Equal(t, []bool{false, false}, manager.checked)
+	require.Contains(t, allView, "Clear all")
 
-	// A partial selection renders the select-all row indeterminately.
-	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	require.Equal(t, 1, manager.selected)
+	// A again clears all.
+	manager.handleKey(tea.KeyPressMsg{Code: 'A', Text: "A"})
+	require.Equal(t, []bool{false, false}, mp.checked)
+
+	// Space toggles the focused real option directly.
 	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
 	partialView := ansi.Strip(manager.render(80, makeStyles(true).Interaction))
-	require.Contains(t, partialView, "[-] Select all")
+	require.Contains(t, partialView, "1/2 selected")
 	require.Contains(t, partialView, "[x] tests")
 	require.Contains(t, partialView, "[ ] lint")
 
-	// The shortcut works from a real option: partial -> all -> none.
-	manager.handleKey(tea.KeyPressMsg{Code: 'a', Text: "a"})
-	require.Equal(t, []bool{true, true}, manager.checked)
-	manager.handleKey(tea.KeyPressMsg{Code: 'A', Text: "A"})
-	require.Equal(t, []bool{false, false}, manager.checked)
-
+	// Clear the selection and check layout & empty-submit feedback.
+	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
 	view := ansi.Strip(manager.render(80, makeStyles(true).Interaction))
-	require.Contains(t, view, "[ ] Select all")
 	require.Contains(t, view, "[ ] tests")
 	require.Contains(t, view, "[ ] lint")
-	require.Contains(t, view, "Space")
+	require.Contains(t, view, "Space/1-2")
 	require.Contains(t, view, "Toggle")
-	require.Contains(t, view, "A Toggle all")
+	require.Contains(t, view, "Select all")
 	lines := strings.Split(view, "\n")
-	selectAllLine := lineIndexContaining(lines, "Select all")
 	testsLine := lineIndexContaining(lines, "tests")
 	lintLine := lineIndexContaining(lines, "lint")
-	require.Greater(t, selectAllLine, -1)
-	require.Equal(t, selectAllLine+1, testsLine, "select-all row must precede real choices")
+	require.Greater(t, testsLine, -1)
 	require.Equal(t, testsLine+1, lintLine, "multiselect choices must be stacked vertically")
 
-	// Clearing all restores the empty-submit guard.
+	// Clearing all restores the empty-submit guard with visible warning feedback.
 	handled, _ := manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	require.True(t, handled)
 	require.True(t, manager.isPending())
+	require.Contains(t, ansi.Strip(manager.render(80, makeStyles(true).Interaction)), "Select at least one option")
 
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.True(t, handled)
@@ -197,18 +209,14 @@ func TestUserInputManagerSelectRoundTrip(t *testing.T) {
 	}()
 	manager.handleStartMsg(start().(userInputStartMsg))
 
-	// The first option is checked by default.
-	require.Equal(t, []bool{true, false, false}, manager.checked)
+	sp := manager.prompt.(*selectInputPrompt)
+	require.Equal(t, 0, sp.list.cursor)
 
-	// Space selects the highlighted option and unchecks the previous one.
-	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	require.Equal(t, 1, manager.selected)
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	require.Equal(t, []bool{false, true, false}, manager.checked)
-
-	// Space on the already-checked option keeps it selected.
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	require.Equal(t, []bool{false, true, false}, manager.checked)
+	// Navigate with down / j / digit keys, then Enter confirms.
+	manager.handleKey(tea.KeyPressMsg{Code: '3', Text: "3"})
+	require.Equal(t, 2, sp.list.cursor)
+	manager.handleKey(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	require.Equal(t, 1, sp.list.cursor)
 
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	select {
@@ -241,30 +249,31 @@ func TestUserInputSelectRendersSingleCursorWithinWidth(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(manager.render(100, styles))
-	require.Contains(t, plain, "❯ git pull (merge) - create a merge commit")
+	require.Contains(t, plain, "❯ 1. git pull (merge) - create a merge commit")
 	require.NotContains(t, plain, "✓")
 	require.NotContains(t, plain, "❯ ›")
-	require.Contains(t, plain, "git rebase - replay my commit on top of remote")
+	require.Contains(t, plain, "2. git rebase - replay my commit on top of remote")
 	require.Contains(t, plain, "Confirm")
-	require.NotContains(t, plain, "Space", "radio select must not advertise the multiselect toggle key")
+	require.NotContains(t, plain, "Space", "select must not advertise the multiselect toggle key")
 	lines := strings.Split(plain, "\n")
 	mergeLine := lineIndexContaining(lines, "git pull")
 	rebaseLine := lineIndexContaining(lines, "git rebase")
 	require.Greater(t, mergeLine, -1)
 	require.Less(t, mergeLine, rebaseLine, "select choices must be stacked vertically")
 
-	// Narrow widths wrap long labels onto indented continuation lines.
+	// Narrow widths wrap long labels onto indented continuation lines aligned
+	// under the label start ("│ " frame + 5 cells for "❯ 1. ").
 	narrow := strings.Split(ansi.Strip(manager.render(40, styles)), "\n")
 	narrowMergeLine := lineIndexContaining(narrow, "git pull")
 	require.Greater(t, narrowMergeLine, -1)
 	require.Less(t, narrowMergeLine+1, len(narrow))
 	continuation := narrow[narrowMergeLine+1]
 	require.Contains(t, strings.TrimSpace(narrow[narrowMergeLine])+strings.TrimSpace(strings.TrimPrefix(continuation, "│")), "commit", "wrapped text must remain complete")
-	require.True(t, strings.HasPrefix(continuation, "│   "),
+	require.True(t, strings.HasPrefix(continuation, "│      "),
 		"continuation must align under the label start: %q", continuation)
-	manager.selected = len(manager.item.req.Options)
+	manager.prompt.(*selectInputPrompt).list.cursor = len(manager.item.req.Options)
 	custom := ansi.Strip(manager.render(100, styles))
-	require.Contains(t, custom, "❯ 自行输入…")
+	require.Contains(t, custom, "❯ 3. "+customSelectLabel)
 	require.NotContains(t, custom, "✓")
 }
 
@@ -290,10 +299,10 @@ func TestUserInputSelectRendersNerdGlyphs(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(manager.render(100, styles))
-	require.Contains(t, plain, "❯ git pull (merge) - create a merge commit")
+	require.Contains(t, plain, "❯ 1. git pull (merge) - create a merge commit")
 	require.NotContains(t, plain, "✓")
 	require.NotContains(t, plain, "❯ ›")
-	require.Contains(t, plain, "git rebase - replay my commit on top of remote")
+	require.Contains(t, plain, "2. git rebase - replay my commit on top of remote")
 	require.NotContains(t, plain, "(•)")
 	require.NotContains(t, plain, "[x]")
 }
@@ -313,21 +322,17 @@ func TestUserInputMultiselectRendersNerdGlyphs(t *testing.T) {
 	styles := makeStyles(true).Interaction
 
 	plain := ansi.Strip(manager.render(80, styles))
-	require.Contains(t, plain, ui.NerdCheckOff+" Select all")
 	require.Contains(t, plain, ui.NerdCheckOff+" tests")
 	require.Contains(t, plain, ui.NerdCheckOff+" lint")
 
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
+	manager.handleKey(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	plain = ansi.Strip(manager.render(80, styles))
-	require.Contains(t, plain, ui.NerdCheckOn+" Select all")
 	require.Contains(t, plain, ui.NerdCheckOn+" tests")
 	require.Contains(t, plain, ui.NerdCheckOn+" lint")
 
-	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
-	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	manager.handleKey(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	manager.handleKey(tea.KeyPressMsg{Code: ' ', Text: " "})
 	plain = ansi.Strip(manager.render(80, styles))
-	require.Contains(t, plain, ui.NerdCheckMid+" Select all")
 	require.Contains(t, plain, ui.NerdCheckOn+" tests")
 	require.Contains(t, plain, ui.NerdCheckOff+" lint")
 	require.NotContains(t, plain, "[x]")
@@ -482,15 +487,16 @@ func TestUserInputManagerFormRoundTrip(t *testing.T) {
 	msg := start()
 	manager.handleStartMsg(msg.(userInputStartMsg))
 
+	fp := manager.prompt.(*formInputPrompt)
 	// Field 0 (text): type "alice", then Tab to move to next field.
 	for _, r := range "alice" {
 		handled, _ := manager.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
 		require.True(t, handled)
 	}
-	require.Equal(t, 0, manager.focus)
+	require.Equal(t, 0, fp.focus)
 	handled, _ := manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	require.True(t, handled)
-	require.Equal(t, 1, manager.focus)
+	require.Equal(t, 1, fp.focus)
 
 	// Field 1 (secret): type "hunter2", then Tab.
 	for _, r := range "hunter2" {
@@ -499,16 +505,16 @@ func TestUserInputManagerFormRoundTrip(t *testing.T) {
 	}
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	require.True(t, handled)
-	require.Equal(t, 2, manager.focus)
+	require.Equal(t, 2, fp.focus)
 
 	// Field 2 (select): default is "machine". Tab back to field 0 to verify wrap+wrap.
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	require.True(t, handled)
-	require.Equal(t, 0, manager.focus)
+	require.Equal(t, 0, fp.focus)
 	// Shift+Tab should wrap back to the last field.
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	require.True(t, handled)
-	require.Equal(t, 2, manager.focus)
+	require.Equal(t, 2, fp.focus)
 
 	// Submit.
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -630,14 +636,14 @@ func TestFormRendersAllFieldLabels(t *testing.T) {
 	styles := makeStyles(true).Interaction
 	view := manager.render(80, styles)
 
-	// All three labels render verbatim, plus the Move/Submit/Cancel action row.
-	for _, label := range []string{"Username", "Password", "Scope", "Move", "Submit", "Cancel"} {
+	// All three labels render verbatim, plus Move/Next/Cancel hints on field 0.
+	for _, label := range []string{"Username", "Password", "Scope", "Move", "Next", "Cancel"} {
 		require.Contains(t, view, label, "expected %q in form view", label)
 	}
 	// The headline is the form question.
 	require.Contains(t, view, "Sign in")
-	// Default selected option for the select field is visible.
-	require.Contains(t, view, "machine")
+	// Unfocused select field clearly marks itself as a selector with its option count.
+	require.Contains(t, view, "▾ machine (1/2)")
 }
 
 func TestFormFocusedSecretPlaceholderAlignsWithUnfocusedTextValue(t *testing.T) {
@@ -683,15 +689,24 @@ func TestFormSelectFieldArrowKeysChangeValue(t *testing.T) {
 		resp: make(chan userInputResult, 1),
 	}})
 
-	require.Equal(t, 0, manager.formFields[0].selected)
+	fp := manager.prompt.(*formInputPrompt)
+	require.Equal(t, 0, fp.fields[0].choice.cursor)
+	// Focused select field expands all options inline so none are hidden.
+	expanded := ansi.Strip(manager.render(80, makeStyles(true).Interaction))
+	require.Contains(t, expanded, "1. machine")
+	require.Contains(t, expanded, "2. session")
+	require.Contains(t, expanded, "3. cloud")
+
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	require.Equal(t, 1, manager.formFields[0].selected)
+	require.Equal(t, 1, fp.fields[0].choice.cursor)
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	require.Equal(t, 2, fp.fields[0].choice.cursor)
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	require.Equal(t, 2, manager.formFields[0].selected)
-	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
-	require.Equal(t, 0, manager.formFields[0].selected, "right wraps to first option")
+	require.Equal(t, 0, fp.fields[0].choice.cursor, "right wraps to first option")
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
-	require.Equal(t, 2, manager.formFields[0].selected, "left wraps to last option")
+	require.Equal(t, 2, fp.fields[0].choice.cursor, "left wraps to last option")
+	manager.handleKey(tea.KeyPressMsg{Code: '2', Text: "2"})
+	require.Equal(t, 1, fp.fields[0].choice.cursor, "digit key jumps directly to option")
 }
 
 func TestFormUnfocusedSecretIsMasked(t *testing.T) {
@@ -716,7 +731,7 @@ func TestFormUnfocusedSecretIsMasked(t *testing.T) {
 		manager.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	require.Equal(t, 0, manager.focus)
+	require.Equal(t, 0, manager.prompt.(*formInputPrompt).focus)
 
 	styles := makeStyles(true).Interaction
 	view := manager.render(80, styles)
@@ -982,12 +997,13 @@ func TestUserInputRealCursorPropagatesToModsView(t *testing.T) {
 			view := m.View()
 			require.NotNil(t, view.Cursor)
 
+			tp := manager.prompt.(*textInputPrompt)
 			if kind == "secret" {
-				manager.secret.SetValue("秘密")
-				manager.secret.CursorEnd()
+				tp.secret.SetValue("秘密")
+				tp.secret.CursorEnd()
 			} else {
-				manager.text.SetValue("中文\ninput")
-				manager.text.CursorEnd()
+				tp.text.SetValue("中文\ninput")
+				tp.text.CursorEnd()
 			}
 			moved := m.View()
 			require.NotNil(t, moved.Cursor)
@@ -1120,7 +1136,7 @@ func TestFormDynamicLabelColumnAlignsPlaceholders(t *testing.T) {
 	// Move focus past the two fields under test so both render unfocused.
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	require.Equal(t, 2, manager.focus)
+	require.Equal(t, 2, manager.prompt.(*formInputPrompt).focus)
 
 	lines := strings.Split(ansi.Strip(manager.render(80, makeStyles(true).Interaction)), "\n")
 	hostLine := lineContaining(lines, "alpha.example.com")
@@ -1145,24 +1161,25 @@ func TestFormRequiredFeedback(t *testing.T) {
 	}})
 	styles := makeStyles(true).Interaction
 
+	fp := manager.prompt.(*formInputPrompt)
 	// Enter with the required username empty is blocked and flags the field.
 	handled, _ := manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	require.True(t, handled)
 	require.True(t, manager.isPending())
-	require.Equal(t, "username", manager.missingKey)
+	require.Equal(t, "username", fp.missingKey)
 	plain := ansi.Strip(manager.render(80, styles))
 	require.Contains(t, plain, "· required")
 
 	// Any subsequent keypress clears the flag.
 	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: 'x', Text: "x"})
 	require.True(t, handled)
-	require.Empty(t, manager.missingKey)
+	require.Empty(t, fp.missingKey)
 	require.NotContains(t, ansi.Strip(manager.render(80, styles)), "· required")
 
 	// Enter now blocks on the still-empty secret field instead.
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	require.Equal(t, "password", manager.missingKey)
+	require.Equal(t, "password", fp.missingKey)
 	require.True(t, manager.isPending())
 }
 
@@ -1181,22 +1198,25 @@ func TestFormContextualHints(t *testing.T) {
 	}})
 	styles := makeStyles(true).Interaction
 
-	// Select field focused: arrow hint only.
+	// Select field focused: Choose hint only, Enter advances to Next.
 	plain := ansi.Strip(manager.render(80, styles))
-	require.Contains(t, plain, "← →")
+	require.Contains(t, plain, "↑ ↓")
+	require.Contains(t, plain, "Choose")
+	require.Contains(t, plain, "Next")
 	require.NotContains(t, plain, "Ctrl+J")
 
 	// Multiline text focused: Ctrl+J only.
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	plain = ansi.Strip(manager.render(80, styles))
 	require.Contains(t, plain, "Ctrl+J")
-	require.NotContains(t, plain, "← →")
+	require.NotContains(t, plain, "Choose")
 
-	// Plain text focused: neither.
+	// Last plain text focused: Submit hint, neither Choose nor Ctrl+J.
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	plain = ansi.Strip(manager.render(80, styles))
+	require.Contains(t, plain, "Submit")
 	require.NotContains(t, plain, "Ctrl+J")
-	require.NotContains(t, plain, "← →")
+	require.NotContains(t, plain, "Choose")
 }
 
 func lineIndexContaining(lines []string, value string) int {
@@ -1232,18 +1252,190 @@ func TestUserInputSelectCustomAnswer(t *testing.T) {
 		req:  toolregistry.UserInputRequest{Question: "Choose", Kind: "select", Options: []string{"one", "two"}},
 		resp: response,
 	}})
+	sp := manager.prompt.(*selectInputPrompt)
 	press := func(code rune) { manager.handleKey(tea.KeyPressMsg{Code: code}) }
 	press(tea.KeyUp)
-	require.Equal(t, 2, manager.selected)
+	require.Equal(t, 2, sp.list.cursor)
 	press(tea.KeyEnter)
-	require.True(t, manager.customInput)
-	require.NotNil(t, manager.renderView(40, makeStyles(true).Interaction).Cursor)
+	require.True(t, sp.customInput)
+
+	// Inline custom editor keeps the existing options visible above it.
+	view := manager.renderView(60, makeStyles(true).Interaction)
+	require.NotNil(t, view.Cursor)
+	plain := ansi.Strip(view.Content)
+	require.Contains(t, plain, "1. one")
+	require.Contains(t, plain, "2. two")
+	require.Contains(t, plain, customSelectLabel)
+
+	// Empty custom submit is blocked with visible warning feedback.
 	press(tea.KeyEnter)
 	require.True(t, manager.isPending(), "empty custom answers must not submit")
+	require.Contains(t, ansi.Strip(manager.render(60, makeStyles(true).Interaction)), "Enter a value")
+
+	// Type draft, Esc back to options, re-enter custom input: draft must be preserved.
+	sp.customText.SetValue("我的方案")
 	press(tea.KeyEscape)
-	require.False(t, manager.customInput)
+	require.False(t, sp.customInput)
 	press(tea.KeyEnter)
-	manager.text.SetValue("我的方案")
+	require.True(t, sp.customInput)
+	require.Equal(t, "我的方案", sp.customText.Value())
 	press(tea.KeyEnter)
 	require.Equal(t, "我的方案", (<-response).value)
+}
+
+func TestUserInputTextMultilineCtrlJInsertsNewline(t *testing.T) {
+	manager := newUserInputManager(&Config{})
+	response := make(chan userInputResult, 1)
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req:  toolregistry.UserInputRequest{Question: "Notes?", Kind: "text", Multiline: true},
+		resp: response,
+	}})
+	for _, r := range "line1" {
+		manager.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	manager.handleKey(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	for _, r := range "line2" {
+		manager.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	rendered := ansi.Strip(manager.render(60, makeStyles(true).Interaction))
+	require.Contains(t, rendered, "line1")
+	require.Contains(t, rendered, "line2")
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Equal(t, "line1\nline2", (<-response).value)
+}
+
+func TestUserInputSelectAllowCustomFalseAndDeduplicatesOther(t *testing.T) {
+	allowFalse := false
+	manager := newUserInputManager(&Config{})
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req:  toolregistry.UserInputRequest{Question: "Proceed?", Kind: "select", Options: []string{"Yes", "No"}, AllowCustom: &allowFalse},
+		resp: make(chan userInputResult, 1),
+	}})
+	plain := ansi.Strip(manager.render(60, makeStyles(true).Interaction))
+	require.Contains(t, plain, "1. Yes")
+	require.Contains(t, plain, "2. No")
+	require.NotContains(t, plain, customSelectLabel)
+
+	// Trailing bare "其他" is folded into the single inline custom entry.
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req:  toolregistry.UserInputRequest{Question: "哪个环节失败？", Kind: "select", Options: []string{"编译失败", "运行失败", "其他"}},
+		resp: make(chan userInputResult, 1),
+	}})
+	plain = ansi.Strip(manager.render(60, makeStyles(true).Interaction))
+	require.Contains(t, plain, "1. 编译失败")
+	require.Contains(t, plain, "2. 运行失败")
+	require.Contains(t, plain, "3. "+customSelectLabel)
+	require.NotContains(t, plain, "4. ")
+}
+
+func TestFormEnterAdvancesInsteadOfSubmittingUnvisitedSelect(t *testing.T) {
+	manager := newUserInputManager(&Config{})
+	response := make(chan userInputResult, 1)
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req: toolregistry.UserInputRequest{
+			Question: "Deploy", Kind: "form",
+			Fields: []toolregistry.UserInputField{
+				{Key: "name", Label: "Name", Kind: "text"},
+				{Key: "env", Label: "Env", Kind: "select", Options: []string{"staging", "prod"}},
+			},
+		},
+		resp: response,
+	}})
+	for _, r := range "api" {
+		manager.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	// Enter on field 0 advances to field 1 rather than submitting with default "staging".
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.True(t, manager.isPending())
+	require.Equal(t, 1, manager.prompt.(*formInputPrompt).focus)
+
+	// Choose "prod" and press Enter on the last field to submit.
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, manager.isPending())
+	res := <-response
+	require.Equal(t, "api", res.form["name"])
+	require.Equal(t, "prod", res.form["env"])
+}
+
+func TestFormMultiselectAndOptionalFieldsRoundTrip(t *testing.T) {
+	oldTTY := IsInputTTY
+	IsInputTTY = func() bool { return true }
+	t.Cleanup(func() { IsInputTTY = oldTTY })
+
+	manager := newUserInputManager(&Config{})
+	m := &Mods{Config: &Config{}, userInput: manager, secrets: secrets.New()}
+	start := manager.startSession()
+	req := toolregistry.UserInputRequest{
+		Question: "Run checks", Kind: "form",
+		Fields: []toolregistry.UserInputField{
+			{Key: "checks", Label: "Checks", Kind: "multiselect", Options: []string{"tests", "lint", "docs"}},
+			{Key: "note", Label: "Note", Kind: "text", Optional: true},
+		},
+	}
+	type result struct {
+		resp toolregistry.UserInputResponse
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, err := m.handleFormInput(context.Background(), req)
+		done <- result{resp: resp, err: err}
+	}()
+	manager.handleStartMsg(start().(userInputStartMsg))
+
+	// Required multiselect blocks advancing when empty.
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Equal(t, 0, manager.prompt.(*formInputPrompt).focus)
+	require.Contains(t, ansi.Strip(manager.render(80, makeStyles(true).Interaction)), "· required")
+
+	// Toggle "tests" (1) and "docs" (3), then Enter advances to optional note.
+	manager.handleKey(tea.KeyPressMsg{Code: '1', Text: "1"})
+	manager.handleKey(tea.KeyPressMsg{Code: '3', Text: "3"})
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Equal(t, 1, manager.prompt.(*formInputPrompt).focus)
+	require.Contains(t, ansi.Strip(manager.render(80, makeStyles(true).Interaction)), "tests, docs")
+
+	// Leave optional note blank and submit with Enter.
+	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	select {
+	case got := <-done:
+		require.NoError(t, got.err)
+		require.Equal(t, []string{"tests", "docs"}, got.resp.Form["checks"].Answers)
+		require.Empty(t, got.resp.Form["note"].Answer)
+	case <-time.After(time.Second):
+		t.Fatal("form multiselect did not complete")
+	}
+}
+
+func TestUserInputChoiceWindowScrollsInShortTerminal(t *testing.T) {
+	manager := newUserInputManager(&Config{})
+	opts := []string{"opt1", "opt2", "opt3", "opt4", "opt5", "opt6", "opt7", "opt8", "opt9", "opt10"}
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req:  toolregistry.UserInputRequest{Question: "Pick one", Kind: "select", Options: opts},
+		resp: make(chan userInputResult, 1),
+	}})
+	styles := makeStyles(true).Interaction
+	view := ansi.Strip(manager.render(60, styles, 12))
+	require.Contains(t, view, "❯  1. opt1")
+	require.Contains(t, view, "↓ ")
+	require.Contains(t, view, "more")
+
+	// Jump to option 10 ("0" key) and confirm the window scrolls to keep it visible.
+	manager.handleKey(tea.KeyPressMsg{Code: '0', Text: "0"})
+	scrolled := ansi.Strip(manager.render(60, styles, 12))
+	require.Contains(t, scrolled, "❯ 10. opt10")
+	require.Contains(t, scrolled, "↑ ")
+}
+
+func TestUserInputNonEditableAllowsContextKeys(t *testing.T) {
+	manager := newUserInputManager(&Config{})
+	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
+		req:  toolregistry.UserInputRequest{Question: "Pick", Kind: "select", Options: []string{"a", "b"}},
+		resp: make(chan userInputResult, 1),
+	}})
+	handled, _ := manager.handleKey(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	require.False(t, handled, "ctrl+o must pass through while navigating choices")
+	handled, _ = manager.handleKey(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	require.False(t, handled, "pgup must pass through while navigating choices")
 }

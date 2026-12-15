@@ -64,7 +64,7 @@ func TestUserInputPasswordPaste(t *testing.T) {
 				require.Contains(t, view, "•")
 				require.Contains(t, view, "Paste")
 				if kind == "form" {
-					require.Empty(t, u.formFields[1].text.Value())
+					require.Empty(t, u.prompt.(*formInputPrompt).fields[1].text.Value())
 					m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 					m.Update(tea.PasteMsg{Content: "alice"})
 				}
@@ -107,11 +107,14 @@ func TestUserInputPasswordPasteIgnoresStaleResults(t *testing.T) {
 				u.reset()
 			}
 			m.Update(cmd())
-			require.Empty(t, u.secret.Value())
-			require.Empty(t, u.text.Value())
-			for _, field := range u.formFields {
-				require.Empty(t, field.secret.Value())
-				require.Empty(t, field.text.Value())
+			if fp, ok := u.prompt.(*formInputPrompt); ok {
+				for _, field := range fp.fields {
+					require.Empty(t, field.secret.Value())
+					require.Empty(t, field.text.Value())
+				}
+			} else if tp, ok := u.prompt.(*textInputPrompt); ok {
+				require.Empty(t, tp.secret.Value())
+				require.Empty(t, tp.text.Value())
 			}
 		})
 	}
@@ -128,6 +131,6 @@ func TestUserInputPasswordPasteReadFailure(t *testing.T) {
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
 	require.NotNil(t, cmd)
 	m.Update(cmd())
-	require.Equal(t, "existing", m.userInput.secret.Value())
+	require.Equal(t, "existing", m.userInput.prompt.(*textInputPrompt).secret.Value())
 	require.True(t, m.userInput.isPending())
 }

@@ -92,7 +92,9 @@ func TestUserInputValidation(t *testing.T) {
 		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "secret"}}},
 		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "select"}}},
 		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "select", Options: []string{"only"}}}},
-		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "multiselect", Options: []string{"one", "two"}}}},
+		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "multiselect", Options: []string{"only"}}}},
+		{Question: "Text", Kind: "text", AllowCustom: boolPtr(false)},
+		{Question: "Pick", Kind: "multiselect", Options: []string{"one", "two"}, AllowCustom: boolPtr(false)},
 		{Question: "Form", Kind: "form", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text", Target: UserInputTarget{Tool: "x", Path: "/y"}}}},
 		{Question: "Text", Kind: "text", Fields: []UserInputField{{Key: "a", Label: "A", Kind: "text"}}},
 		{Question: "multi\nline", Kind: "text"},
@@ -148,7 +150,7 @@ func TestUserInputValidation(t *testing.T) {
 }
 
 func TestUserInputFormValidation(t *testing.T) {
-	// Mixed form: text + secret + select, with per-field targets and options.
+	// Mixed form: text + secret + select + multiselect + optional.
 	require.NoError(t, validateUserInputRequest(UserInputRequest{
 		Question: "Sign in",
 		Kind:     "form",
@@ -156,7 +158,15 @@ func TestUserInputFormValidation(t *testing.T) {
 			{Key: "username", Label: "Username", Kind: "text", Placeholder: "you@example.com"},
 			{Key: "password", Label: "Password", Kind: "secret", Target: UserInputTarget{Tool: "acme_login", Path: "/password"}},
 			{Key: "scope", Label: "Scope", Kind: "select", Options: []string{"machine", "session"}},
+			{Key: "checks", Label: "Checks", Kind: "multiselect", Options: []string{"tests", "lint"}, Optional: true},
 		},
+	}))
+	// Select supports allow_custom=false for fixed binary choices.
+	require.NoError(t, validateUserInputRequest(UserInputRequest{
+		Question:    "Proceed?",
+		Kind:        "select",
+		Options:     []string{"Yes", "No"},
+		AllowCustom: boolPtr(false),
 	}))
 
 	// Two secrets must bind to distinct paths.
@@ -178,6 +188,8 @@ func TestUserInputFormValidation(t *testing.T) {
 	}
 	require.Error(t, validateUserInputRequest(UserInputRequest{Question: "Q", Kind: "form", Fields: tooMany}))
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 func TestUserInputQuestionLengthContract(t *testing.T) {
 	for _, kind := range []string{"text", "select", "multiselect", "secret", "form"} {

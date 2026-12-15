@@ -38,9 +38,12 @@ type InteractionProgress struct {
 }
 
 type InteractionAction struct {
-	Key      string
-	Label    string
-	Selected bool
+	Key         string
+	Label       string
+	Description string
+	Selected    bool
+	Checked     bool
+	MutedKey    bool
 }
 
 type InteractionPanel struct {
@@ -258,57 +261,59 @@ func renderInteractionAction(styles InteractionStyles, action InteractionAction)
 	return key + styles.Action.Render(action.Label)
 }
 
-// renderStackedInteractionAction renders one stacked choice at the given width,
-// hardwrapping the label so long option text never overflows the panel.
-// Continuation lines are indented to align under the label start, matching the
-// first-line offset produced by the styled key (or the selected highlight).
-func renderStackedInteractionAction(styles InteractionStyles, width int, action InteractionAction) []string {
-	keyWidth := lipgloss.Width(styles.Key.Render(action.Key))
-	// Keep a cursor column so selection does not depend on color alone.
-	cursor := " "
+// RenderStackedInteractionAction renders one stacked choice at the given width,
+// hardwrapping the label (and optional description) so long text never overflows
+// the panel. Continuation lines align under the label start, matching setup's
+// clean cursor + option-foreground treatment without a heavy background block.
+func RenderStackedInteractionAction(styles InteractionStyles, width int, action InteractionAction) []string {
+	cursor := "  "
 	if action.Selected {
-		cursor = styles.Cursor.Render("❯")
+		cursor = styles.Cursor.Render("❯") + " "
 	}
-	// A single-select choice needs only the cursor, with identical label
-	// columns for focused, unfocused, and wrapped continuation lines.
-	if action.Key == "" {
-		style := styles.Action
-		if action.Selected {
-			style = styles.Selected.Padding(0)
+	keyPart := ""
+	keyWidth := 0
+	if action.Key != "" {
+		var keyStyle lipgloss.Style
+		switch {
+		case action.Checked:
+			keyStyle = styles.Success
+		case action.MutedKey:
+			keyStyle = styles.Muted
+		case action.Selected:
+			keyStyle = styles.OptionActive
+		default:
+			keyStyle = styles.Key.Padding(0)
 		}
-		parts := strings.Split(ansi.Hardwrap(action.Label, max(1, width-2), false), "\n")
-		for i, part := range parts {
-			prefix := "  "
-			if i == 0 {
-				prefix = cursor + " "
-			}
-			parts[i] = prefix + style.Render(part)
-		}
-		return parts
+		keyPart = keyStyle.Render(action.Key) + " "
+		keyWidth = lipgloss.Width(action.Key) + 1
 	}
-	cursorWidth := lipgloss.Width(cursor)
-	labelWidth := max(1, width-cursorWidth-keyWidth-1)
+	prefixWidth := 2 + keyWidth
+	indent := strings.Repeat(" ", prefixWidth)
+	labelWidth := max(1, width-prefixWidth)
+	labelStyle := styles.Option
+	if action.Selected {
+		labelStyle = styles.OptionActive
+	}
 	labelLines := strings.Split(ansi.Hardwrap(action.Label, labelWidth, false), "\n")
 	lines := make([]string, 0, len(labelLines))
-	if action.Selected {
-		for i, label := range labelLines {
-			if i == 0 {
-				lines = append(lines, cursor+styles.Selected.Render(strings.TrimSpace(action.Key+" "+label)))
-			} else {
-				lines = append(lines, strings.Repeat(" ", cursorWidth)+styles.Selected.Render(strings.Repeat(" ", max(0, keyWidth-1))+label))
-			}
-		}
-		return lines
-	}
-	indent := strings.Repeat(" ", cursorWidth+keyWidth)
 	for i, label := range labelLines {
 		if i == 0 {
-			lines = append(lines, cursor+styles.Key.Render(action.Key)+styles.Action.Render(label))
+			lines = append(lines, cursor+keyPart+labelStyle.Render(label))
 		} else {
-			lines = append(lines, indent+styles.Action.Render(label))
+			lines = append(lines, indent+labelStyle.Render(label))
+		}
+	}
+	if action.Description != "" {
+		descLines := strings.Split(ansi.Hardwrap(action.Description, labelWidth, false), "\n")
+		for _, desc := range descLines {
+			lines = append(lines, indent+styles.Muted.Render(desc))
 		}
 	}
 	return lines
+}
+
+func renderStackedInteractionAction(styles InteractionStyles, width int, action InteractionAction) []string {
+	return RenderStackedInteractionAction(styles, width, action)
 }
 
 func interactionToneStyle(styles InteractionStyles, tone InteractionTone) lipgloss.Style {

@@ -40,7 +40,7 @@ func TestGitAuthPromptRedactsBeforeReturning(t *testing.T) {
 		require.NotContains(t, row.Value, "hidden")
 		require.NotContains(t, row.Value, "\x1b")
 	}
-	m.userInput.secret.SetValue("git-token-123")
+	m.userInput.prompt.(*textInputPrompt).secret.SetValue("git-token-123")
 	_, _ = m.userInput.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	select {
 	case got := <-done:
@@ -50,7 +50,7 @@ func TestGitAuthPromptRedactsBeforeReturning(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("prompt did not return")
 	}
-	require.Empty(t, m.userInput.secret.Value())
+	require.Nil(t, m.userInput.prompt)
 }
 
 func TestGitAuthInputCancellation(t *testing.T) {
@@ -60,13 +60,13 @@ func TestGitAuthInputCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	response := make(chan userInputResult, 1)
 	manager.handleStartMsg(userInputStartMsg{item: userInputItem{req: toolregistry.UserInputRequest{Kind: "secret"}, resp: response, ctx: ctx, finished: make(chan struct{})}})
-	manager.secret.SetValue("discarded-secret")
+	manager.prompt.(*textInputPrompt).secret.SetValue("discarded-secret")
 	watch := manager.watchCancellation()
 	cancel()
 	msg := watch().(userInputCancelMsg)
 	require.NotNil(t, manager.handleCancelMsg(msg))
 	require.False(t, manager.isPending())
-	require.Empty(t, manager.secret.Value())
+	require.Nil(t, manager.prompt)
 	require.ErrorIs(t, (<-response).err, context.Canceled)
 	manager.handleStartMsg(userInputStartMsg{item: userInputItem{req: toolregistry.UserInputRequest{Kind: "text"}, resp: make(chan userInputResult, 1)}})
 	require.Nil(t, manager.handleCancelMsg(msg))

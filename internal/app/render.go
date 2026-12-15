@@ -34,6 +34,7 @@ type outputRenderer struct {
 	glamHeight           int
 	renderDirty          bool
 	lastRenderFlush      time.Time
+	renderedUserInput    *ui.CursorView
 }
 
 func (m *Mods) viewportNeeded() bool {
@@ -45,12 +46,14 @@ func (m *Mods) viewportNeeded() bool {
 
 // View implements tea.Model.
 func (m *Mods) View() tea.View {
-	content := m.viewContent()
-	view := tea.NewView(content)
 	var panel ui.CursorView
 	if m.userInput.isPending() {
-		panel = m.userInput.renderView(m.width, m.Styles.Interaction)
+		panel = m.userInput.renderView(m.width, m.Styles.Interaction, m.userInputMaxHeight())
+		m.renderedUserInput = &panel
+		defer func() { m.renderedUserInput = nil }()
 	}
+	content := m.viewContent()
+	view := tea.NewView(content)
 	if panel.Cursor != nil {
 		cursor := *panel.Cursor
 		contentHeight := lipgloss.Height(content)
@@ -66,6 +69,13 @@ func (m *Mods) View() tea.View {
 		view.Cursor = &cursor
 	}
 	return view
+}
+
+func (m *Mods) userInputMaxHeight() int {
+	if m.height <= 0 {
+		return 0
+	}
+	return max(8, m.height-2)
 }
 
 func (m *Mods) viewContent() string {
@@ -185,7 +195,10 @@ func (m *Mods) footerView() string {
 
 func (m *Mods) statusFooterView() string {
 	if m.userInput.isPending() {
-		return m.userInput.render(m.width, m.Styles.Interaction)
+		if m.renderedUserInput != nil {
+			return m.renderedUserInput.Content
+		}
+		return m.userInput.render(m.width, m.Styles.Interaction, m.userInputMaxHeight())
 	}
 	if m.reviewer.isPending() {
 		return m.reviewer.renderBanner(m.width, m.Styles.Interaction, m.height)
@@ -356,7 +369,11 @@ func (m *Mods) toolResultOutputCmd(name string, data []byte, err error, output .
 	if name == toolregistry.TodoWriteToolName && err == nil && IsOutputTTY() && m.updateTodoPanel(data) {
 		return nil
 	}
-	status := m.activityStatus(name, data, err, m.toolResultStatusWidth())
+	rawOutput := ""
+	if len(output) > 0 {
+		rawOutput = output[0]
+	}
+	status := m.activityStatusWithOutput(name, data, err, m.toolResultStatusWidth(), rawOutput)
 	if status == "" {
 		return nil
 	}
@@ -366,7 +383,7 @@ func (m *Mods) toolResultOutputCmd(name string, data []byte, err error, output .
 	if m.Config.InteractiveTTYAvailable && IsErrorTTY() {
 		m.appendToolResultDisplayBlock(m.toolResultDisplayLine(status))
 		if len(output) > 0 {
-			activityStatus := m.activityStatus(name, data, err, activityStatusLimit)
+			activityStatus := m.activityStatusWithOutput(name, data, err, activityStatusLimit, rawOutput)
 			m.recordActivity(name, activityStatus, output[0], err)
 		}
 		return nil

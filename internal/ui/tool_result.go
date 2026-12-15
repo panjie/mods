@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -17,6 +20,13 @@ type exitCoder interface {
 // operation footer. It starts with a success/failure marker so callers can
 // apply styling uniformly, then names the action and its most useful target.
 func ToolResultStatus(name string, data []byte, err error, width int) string {
+	return ToolResultStatusWithOutput(name, data, err, width, "")
+}
+
+// ToolResultStatusWithOutput mirrors ToolResultStatus and optionally includes
+// a compact, non-sensitive result summary (such as the user's answer to
+// request_user_input).
+func ToolResultStatusWithOutput(name string, data []byte, err error, width int, output string) string {
 	if name == "" {
 		return ""
 	}
@@ -31,6 +41,8 @@ func ToolResultStatus(name string, data []byte, err error, width int) string {
 	if err == nil {
 		if isShellTool(name) {
 			suffix = "exit 0"
+		} else if name == "request_user_input" && output != "" {
+			suffix = userInputResultPreview(data, output)
 		}
 	} else {
 		var ec exitCoder
@@ -41,6 +53,93 @@ func ToolResultStatus(name string, data []byte, err error, width int) string {
 		}
 	}
 	return toolStatusLine(prefix, summary, suffix, detail, width)
+}
+
+func userInputResultPreview(argsData []byte, output string) string {
+	var resp struct {
+		Answer    string   `json:"answer"`
+		Answers   []string `json:"answers"`
+		SecretRef string   `json:"secret_ref"`
+		Form      map[string]struct {
+			Answer    string   `json:"answer"`
+			Answers   []string `json:"answers"`
+			SecretRef string   `json:"secret_ref"`
+		} `json:"form"`
+	}
+	if err := json.Unmarshal([]byte(output), &resp); err != nil {
+		return ""
+	}
+	if resp.SecretRef != "" {
+		return "••••"
+	}
+	if resp.Answer != "" {
+		return OneLinePreview(resp.Answer)
+	}
+	if len(resp.Answers) > 0 {
+		parts := make([]string, 0, len(resp.Answers))
+		for _, a := range resp.Answers {
+			if p := OneLinePreview(a); p != "" {
+				parts = append(parts, p)
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
+	if len(resp.Form) > 0 {
+		ordered := formFieldOrder(argsData, resp.Form)
+		parts := make([]string, 0, len(ordered))
+		for _, key := range ordered {
+			field, ok := resp.Form[key]
+			if !ok {
+				continue
+			}
+			switch {
+			case field.SecretRef != "":
+				parts = append(parts, key+"=••••")
+			case len(field.Answers) > 0:
+				vals := make([]string, 0, len(field.Answers))
+				for _, a := range field.Answers {
+					if p := OneLinePreview(a); p != "" {
+						vals = append(vals, p)
+					}
+				}
+				if len(vals) > 0 {
+					parts = append(parts, key+"="+strings.Join(vals, ", "))
+				}
+			case field.Answer != "":
+				if p := OneLinePreview(field.Answer); p != "" {
+					parts = append(parts, key+"="+p)
+				}
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
+	return ""
+}
+
+func formFieldOrder[V any](argsData []byte, form map[string]V) []string {
+	var args struct {
+		Fields []struct {
+			Key string `json:"key"`
+		} `json:"fields"`
+	}
+	seen := make(map[string]bool, len(form))
+	ordered := make([]string, 0, len(form))
+	if json.Unmarshal(argsData, &args) == nil {
+		for _, f := range args.Fields {
+			if _, ok := form[f.Key]; ok && !seen[f.Key] {
+				ordered = append(ordered, f.Key)
+				seen[f.Key] = true
+			}
+		}
+	}
+	var rest []string
+	for k := range form {
+		if !seen[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	return append(ordered, rest...)
 }
 
 const toolStatusSeparator = "  \u00b7 "

@@ -32,7 +32,7 @@ const userInputToolDescription = "Pause and ask the local terminal user one nece
 	"Keep it compact: most questions are one short single-line sentence with no preamble; select and multiselect may use a multi-line question when an enumerated list must be shown in full, such as an approval checklist with one item per line. Field labels are 1-3 words; only form fields have a placeholder for examples or hints. " +
 	"Use kind=text, select, multiselect, secret, or form. Use kind=multiselect when one or more choices may be selected. " +
 	"Prefer select or multiselect with 2-10 concise options over free text whenever the choices are enumerable. " +
-	"Single select always includes a local custom-answer entry; do not add an Other option yourself. " +
+	"Single select includes a local custom-answer entry unless allow_custom=false; do not add an Other option yourself. " +
 	"Never enumerate numbered options inside the question; pass them as an options array with kind=select. " +
 	"Use kind=secret for passwords, tokens, cookies, or other credentials; never request a secret as ordinary text. " +
 	"Use kind=form only when related fields belong together, such as a username plus password; otherwise ask the single most important field. " +
@@ -46,12 +46,19 @@ type UserInputTarget struct {
 }
 
 type UserInputRequest struct {
-	Question  string           `json:"question"`
-	Kind      string           `json:"kind"`
-	Options   []string         `json:"options,omitempty"`
-	Multiline bool             `json:"multiline,omitempty"`
-	Target    UserInputTarget  `json:"target,omitempty"`
-	Fields    []UserInputField `json:"fields,omitempty"`
+	Question    string           `json:"question"`
+	Kind        string           `json:"kind"`
+	Options     []string         `json:"options,omitempty"`
+	AllowCustom *bool            `json:"allow_custom,omitempty"`
+	Multiline   bool             `json:"multiline,omitempty"`
+	Target      UserInputTarget  `json:"target,omitempty"`
+	Fields      []UserInputField `json:"fields,omitempty"`
+}
+
+// AllowsCustom reports whether a select prompt includes the local custom-answer
+// entry (enabled by default unless allow_custom is explicitly false).
+func (r UserInputRequest) AllowsCustom() bool {
+	return r.AllowCustom == nil || *r.AllowCustom
 }
 
 // UserInputField describes one field of a kind=form request.
@@ -61,6 +68,7 @@ type UserInputField struct {
 	Kind        string          `json:"kind"`
 	Options     []string        `json:"options,omitempty"`
 	Multiline   bool            `json:"multiline,omitempty"`
+	Optional    bool            `json:"optional,omitempty"`
 	Target      UserInputTarget `json:"target,omitempty"`
 	Placeholder string          `json:"placeholder,omitempty"`
 }
@@ -74,8 +82,9 @@ type UserInputResponse struct {
 
 // FieldResponse mirrors UserInputResponse for one field of a kind=form result.
 type FieldResponse struct {
-	Answer    string `json:"answer,omitempty"`
-	SecretRef string `json:"secret_ref,omitempty"`
+	Answer    string   `json:"answer,omitempty"`
+	Answers   []string `json:"answers,omitempty"`
+	SecretRef string   `json:"secret_ref,omitempty"`
 }
 
 type UserInputHandler func(context.Context, UserInputRequest) (UserInputResponse, error)
@@ -125,7 +134,8 @@ func RegisterUserInput(registry *Registry, handler UserInputHandler) error {
 					"items":       map[string]any{"type": "string", "maxLength": maxUserInputOptionRunes},
 					"description": "Required for select and multiselect; 2 to 10 unique non-empty single-line choices.",
 				},
-				"multiline": booleanProp("Allow Ctrl+J newlines for text input."),
+				"allow_custom": booleanProp("For select: include a custom-answer entry (default true); set false for fixed choices."),
+				"multiline":    booleanProp("Allow Ctrl+J newlines for text input."),
 				"target": map[string]any{
 					"type":        "object",
 					"description": "Required for secret. Binds the secret to one future tool argument.",
@@ -155,15 +165,16 @@ func RegisterUserInput(registry *Registry, handler UserInputHandler) error {
 							},
 							"kind": map[string]any{
 								"type":        "string",
-								"enum":        []string{"text", "select", "secret"},
+								"enum":        []string{"text", "select", "multiselect", "secret"},
 								"description": "Per-field input kind. Same rules as the top-level kind.",
 							},
 							"options": map[string]any{
 								"type": "array", "minItems": 2, "maxItems": maxUserInputOptionCount,
 								"items":       map[string]any{"type": "string", "maxLength": maxUserInputOptionRunes},
-								"description": "Required when field kind=select; 2 to 10 unique non-empty single-line choices.",
+								"description": "Required for select/multiselect; 2 to 10 unique non-empty single-line choices.",
 							},
 							"multiline": booleanProp("Allow Ctrl+J newlines when field kind=text."),
+							"optional":  booleanProp("Allow leaving this field empty."),
 							"placeholder": map[string]any{
 								"type": "string", "maxLength": maxUserInputPlaceholderRunes,
 								"description": "Optional single-line hint shown when the field is empty; put examples here.",
@@ -212,6 +223,9 @@ func validateUserInputRequest(req UserInputRequest) error {
 	}
 	if req.Kind != "select" && req.Kind != "multiselect" && questionEnumeratesOptions(req.Question) {
 		return fmt.Errorf("question must not enumerate numbered options; pass them as options with kind=select (or a select form field) instead")
+	}
+	if req.AllowCustom != nil && req.Kind != "select" {
+		return fmt.Errorf("%s input does not accept allow_custom", req.Kind)
 	}
 	if req.Kind == "form" {
 		return validateFormFields(req.Fields, req.Options, req.Multiline, req.Target)
@@ -347,9 +361,6 @@ func validateFormFields(fields []UserInputField, options []string, multiline boo
 			if err := validateSingleLine(fmt.Sprintf("field %d (%s) placeholder", i+1, field.Key), field.Placeholder, maxUserInputPlaceholderRunes); err != nil {
 				return err
 			}
-		}
-		if field.Kind == "multiselect" {
-			return fmt.Errorf("field %d (%s): form fields do not support multiselect", i+1, field.Key)
 		}
 		if err := validateInputKind(field.Kind, field.Options, field.Multiline, field.Target); err != nil {
 			return fmt.Errorf("field %d (%s): %w", i+1, field.Key, err)

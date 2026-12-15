@@ -523,7 +523,9 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.userInput.pollCmd())
 			break
 		}
-		m.userInput.handleStartMsg(msg)
+		if focusCmd := m.userInput.handleStartMsg(msg); focusCmd != nil {
+			cmds = append(cmds, focusCmd)
+		}
 		cmds = append(cmds, m.userInput.watchCancellation())
 		m.setActiveOperation("")
 	case userInputCancelMsg:
@@ -756,7 +758,7 @@ func (m *Mods) handleToolCallsDone(msg streamEventMsg) tea.Cmd {
 		}
 		if !errors.Is(call.Err, errReviewUnavailable) {
 			outputCmds = append(outputCmds, m.toolResultOutputCmd(call.Name, call.Arguments, call.Err, call.Output))
-			if status := m.activityStatus(call.Name, call.Arguments, call.Err, m.width); status != "" {
+			if status := m.activityStatusWithOutput(call.Name, call.Arguments, call.Err, m.width, call.Output); status != "" {
 				completionStatus = status
 			}
 		}

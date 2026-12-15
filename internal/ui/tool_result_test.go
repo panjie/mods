@@ -60,6 +60,23 @@ func TestToolResultStatus(t *testing.T) {
 		require.Equal(t, "\u2717 ask  你的16寸MacBook内存多大  \u00b7 select input requires at least 2 options", got)
 	})
 
+	t.Run("user input echoes non-secret answer and masks secrets", func(t *testing.T) {
+		got := ToolResultStatusWithOutput("request_user_input", []byte(`{"question":"Environment?","kind":"select"}`), nil, 120, `{"answer":"prod"}`)
+		require.Equal(t, "\u2713 ask  Environment?  \u00b7 prod", got)
+
+		got = ToolResultStatusWithOutput("request_user_input", []byte(`{"question":"Checks?","kind":"multiselect"}`), nil, 120, `{"answers":["tests","docs"]}`)
+		require.Equal(t, "\u2713 ask  Checks?  \u00b7 tests, docs", got)
+
+		got = ToolResultStatusWithOutput("request_user_input", []byte(`{"question":"Token?","kind":"secret"}`), nil, 120, `{"secret_ref":"mods-secret://abc"}`)
+		require.Equal(t, "\u2713 ask  Token?  \u00b7 ••••", got)
+		require.NotContains(t, got, "mods-secret")
+
+		formArgs := []byte(`{"question":"Sign in","kind":"form","fields":[{"key":"username"},{"key":"password"},{"key":"checks"}]}`)
+		formOut := `{"form":{"password":{"secret_ref":"mods-secret://p"},"username":{"answer":"alice"},"checks":{"answers":["tests","lint"]}}}`
+		got = ToolResultStatusWithOutput("request_user_input", formArgs, nil, 120, formOut)
+		require.Equal(t, "\u2713 ask  Sign in  \u00b7 username=alice, password=••••, checks=tests, lint", got)
+	})
+
 	t.Run("missing command still shows tool", func(t *testing.T) {
 		got := ToolResultStatus("shell_run", []byte(`{}`), nil, 120)
 		require.Equal(t, "\u2713 shell  \u00b7 exit 0", got)

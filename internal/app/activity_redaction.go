@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/panjie/mods/internal/ui"
 )
 
 // Activity is reference text, not executable source: an ampersand belongs to
@@ -54,8 +55,16 @@ func (e activityDisplayError) Error() string { return e.text }
 func (e activityDisplayError) Unwrap() error { return e.error }
 
 func (m *Mods) activityStatus(name string, data []byte, err error, width int) string {
+	return m.activityStatusWithOutput(name, data, err, width, "")
+}
+
+func (m *Mods) activityStatusWithOutput(name string, data []byte, err error, width int, output string) string {
 	if err != nil {
 		err = activityDisplayError{err, m.redactActivityText(err.Error())}
 	}
-	return ToolResultStatus(name, m.activityDisplayArgs(data), err, width)
+	displayOutput := ""
+	if output != "" && err == nil && name == "request_user_input" {
+		displayOutput = string(m.activityDisplayArgs([]byte(output)))
+	}
+	return ui.ToolResultStatusWithOutput(name, m.activityDisplayArgs(data), err, width, displayOutput)
 }

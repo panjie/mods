@@ -490,8 +490,20 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reviewer.handleStartMsg(msg)
 		if !m.reviewer.isPending() {
 			cmds = append(cmds, m.reviewer.pollReviewCmd())
+		} else if msg.item.consent != nil {
+			// A server can finish, disconnect or time out while its form is open.
+			cmds = append(cmds, func() tea.Msg {
+				<-msg.item.consent.Done()
+				return consentExpiredMsg{resp: msg.item.resp}
+			})
 		}
 		m.setActiveOperation("")
+	case consentExpiredMsg:
+		if item := m.reviewer.reviewItem; item != nil && item.resp == msg.resp {
+			m.reviewer.reviewItem = nil
+			m.reviewer.reviewPending = false
+			cmds = append(cmds, m.reviewer.pollReviewCmd())
+		}
 	case reviewCancelMsg:
 		m.cancelContext()
 		m.reviewer.reset()

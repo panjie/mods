@@ -29,6 +29,7 @@ type ReviewRequest struct {
 	Headline string
 	Summary  string
 	Rows     []ui.InteractionRow
+	Choices  []string // MCP forms only, answered with ReviewChoice or ReviewDeny
 }
 
 // ReviewDecision is the external transport's answer to a ReviewRequest.
@@ -71,6 +72,7 @@ const (
 	reviewOptionDeny
 	reviewOptionCancel
 	reviewOptionFullControl
+	reviewOptionChoice
 )
 
 type reviewOption struct {
@@ -237,7 +239,10 @@ func (r *toolReviewer) startSession() tea.Cmd {
 }
 
 func (r *toolReviewer) handleStartMsg(msg toolReviewStartMsg) {
-	if r.fullControlState().Load() {
+	if msg.item.consent != nil && msg.item.consent.Err() != nil {
+		return
+	}
+	if msg.item.consent == nil && r.fullControlState().Load() {
 		msg.item.resp <- reviewResponse{action: reviewActionApprove}
 		return
 	}
@@ -272,6 +277,18 @@ func (r *toolReviewer) handleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	}
 	options := r.reviewOptions()
 	r.normalizeReviewSelection(options)
+	if item := r.reviewItem; item.consent != nil {
+		switch msg.String() {
+		case "y", "Y", "f", "F":
+			return true, nil
+		case "1", "2", "3", "4", "5", "6", "7", "8":
+			choice := int(msg.String()[0] - '0')
+			if choice <= item.choices {
+				r.selected = choice
+			}
+			return true, nil
+		}
+	}
 	switch msg.String() {
 	case "pgdown", "down":
 		if r.reviewPage+1 < r.reviewPages {
@@ -319,6 +336,8 @@ func (r *toolReviewer) handleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		switch options[r.selected].action {
+		case reviewOptionChoice:
+			r.reviewItem.resp <- reviewResponse{choice: r.selected}
 		case reviewOptionApprove:
 			r.reviewItem.resp <- reviewResponse{action: reviewActionApprove}
 		case reviewOptionDeny:
@@ -338,6 +357,13 @@ func (r *toolReviewer) handleKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 }
 
 func (r *toolReviewer) reviewOptions() []reviewOption {
+	if item := r.reviewItem; item != nil && item.consent != nil {
+		options := []reviewOption{{key: "N", label: "Decline", action: reviewOptionDeny}}
+		for i := 1; i <= item.choices; i++ {
+			options = append(options, reviewOption{key: fmt.Sprint(i), label: "Option", action: reviewOptionChoice})
+		}
+		return append(options, reviewOption{key: "Ctrl+C", label: "Cancel task", action: reviewOptionCancel})
+	}
 	options := []reviewOption{
 		{key: "Y", label: "Allow once", action: reviewOptionApprove},
 		{key: "N", label: "Deny", action: reviewOptionDeny},
@@ -652,7 +678,7 @@ func (r *toolReviewer) renderBanner(width int, styles ui.InteractionStyles, heig
 	if width <= 0 {
 		width = 80
 	}
-	if pagedReviewTool(r.reviewItem.name) {
+	if r.reviewItem.presentation.paged || pagedReviewTool(r.reviewItem.name) {
 		height := 28
 		if len(heights) > 0 {
 			height = heights[0]

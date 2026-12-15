@@ -518,6 +518,19 @@ func (a *acpAgent) reviewFunc(s *acpSession) app.ExternalReviewFunc {
 		if callID == "" {
 			callID = session.NewID()
 		}
+		options := []acp.PermissionOption{
+			{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
+			{OptionID: "full-control", Name: "Full control (this session)", Kind: acp.PermissionAllowAlways},
+			{OptionID: "deny", Name: "Deny", Kind: acp.PermissionRejectOnce},
+		}
+		if len(req.Choices) > 0 {
+			options = []acp.PermissionOption{{OptionID: "deny", Name: "Decline", Kind: acp.PermissionRejectOnce}}
+			for i, label := range req.Choices {
+				options = append(options, acp.PermissionOption{
+					OptionID: fmt.Sprintf("choice-%d", i), Name: label, Kind: acp.PermissionAllowOnce,
+				})
+			}
+		}
 		var resp acp.RequestPermissionResponse
 		err := a.conn.Call(ctx, acp.MethodRequestPermission, acp.RequestPermissionRequest{
 			SessionID: s.id,
@@ -530,17 +543,21 @@ func (a *acpAgent) reviewFunc(s *acpSession) app.ExternalReviewFunc {
 				RawInput:   acpRawJSON(req.Args),
 				Locations:  acpToolLocations(s.cwd, req.Args),
 			},
-			Options: []acp.PermissionOption{
-				{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
-				{OptionID: "full-control", Name: "Full control (this session)", Kind: acp.PermissionAllowAlways},
-				{OptionID: "deny", Name: "Deny", Kind: acp.PermissionRejectOnce},
-			},
+			Options: options,
 		}, &resp)
 		if err != nil {
 			return app.ReviewDeny, err
 		}
 		if resp.Outcome.Outcome == acp.OutcomeCancelled {
 			return app.ReviewDeny, context.Canceled
+		}
+		if len(req.Choices) > 0 {
+			for i := range req.Choices {
+				if resp.Outcome.OptionID == options[i+1].OptionID && resp.Outcome.Outcome == acp.OutcomeSelected {
+					return app.ReviewChoice(i), nil
+				}
+			}
+			return app.ReviewDeny, nil
 		}
 		switch resp.Outcome.OptionID {
 		case "allow-once":

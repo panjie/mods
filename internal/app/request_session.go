@@ -17,6 +17,7 @@ import (
 	"github.com/panjie/mods/internal/chatgpt"
 	"github.com/panjie/mods/internal/google"
 	imageutil "github.com/panjie/mods/internal/image"
+	"github.com/panjie/mods/internal/mcpclient"
 	"github.com/panjie/mods/internal/ollama"
 	"github.com/panjie/mods/internal/openai"
 	"github.com/panjie/mods/internal/proto"
@@ -426,7 +427,8 @@ func (m *Mods) toolResultCaller(registry *toolregistry.Registry, cfg *Config) pr
 		// Unknown tools fail before intent computation or approval: a
 		// hallucinated tool name must never cost the user a review prompt
 		// for a call that cannot execute.
-		if _, ok := registry.Tool(name); !ok {
+		tool, ok := registry.Tool(name)
+		if !ok {
 			return proto.ToolResult{}, registry.UnknownToolError(name)
 		}
 		// Authorization may wait for the user.
@@ -571,6 +573,9 @@ func (m *Mods) toolResultCaller(registry *toolregistry.Registry, cfg *Config) pr
 				return proto.ToolResult{}, err
 			}
 			ctx = toolregistry.WithExecutionGrant(ctx, bound)
+		}
+		if tool.Kind == toolregistry.ToolKindMCP {
+			ctx = mcpclient.WithConsent(ctx, m.reviewer.mcpConsent(call.ID, redact))
 		}
 		output, err := registry.CallResult(ctx, name, callData)
 		if m.secrets != nil {

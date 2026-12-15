@@ -11,6 +11,7 @@ import (
 )
 
 type reviewPresentation struct {
+	paged    bool
 	tone     interactionTone
 	toneText string
 	headline string
@@ -79,7 +80,20 @@ func formatReviewPresentationWithIntent(name string, args []byte, scope Scope, i
 		}
 	default:
 		result.headline = "Run " + name
-		if summary := ToolArgsSummary(parsed); summary != "" {
+		if code, ok := parsed["code"].(string); ok && code != "" {
+			// MCP program tools may operate a desktop. A first-line preview
+			// would hide the rest of the program at the approval gate.
+			result.paged = true
+			if description := ArgString(parsed, "description"); description != "" {
+				result.rows = append(result.rows, interactionRow{Label: "Description", Value: description})
+			}
+			delete(parsed, "description")
+			delete(parsed, "code")
+			if summary := ToolArgsSummary(parsed); summary != "" {
+				result.rows = append(result.rows, interactionRow{Label: "Details", Value: summary})
+			}
+			result.rows = append(result.rows, interactionRow{Label: "Code", Value: code})
+		} else if summary := ToolArgsSummary(parsed); summary != "" {
 			result.rows = []interactionRow{{Label: "Details", Value: summary}}
 		}
 	}

@@ -61,6 +61,65 @@ and target policy.
 An `effect` argument cannot relabel a native file write as a read. Downloads retain
 structured destination review and their existing page-reading requirement.
 
+## MCP media and consent
+
+Mods passes inline MCP image and audio blocks to providers with the corresponding
+tool-result capability. It validates the original bytes and MIME type and shares
+the [media limits](media.md) with file reads and conversation history, even when
+filesystem tools are off. A malformed, unsupported or over-budget batch fails
+without sending its attachments. An operation may already have happened when its
+result fails validation. Check the application state before repeating it.
+
+On bidirectional MCP transports, a server can ask for a decision during a tool
+call using `elicitation/create`. Mods displays the server, tool, question and
+choices in the terminal or ACP editor. The terminal defaults to Decline.
+Select a numbered option or use Left/Right and press Enter to confirm.
+N declines the request. Esc or Ctrl+C cancels the task. Selecting a server
+option returns its exact value, including any permission duration it specifies.
+
+These prompts are separate from the Mods tool review. Neither F nor
+`--review-mode never` answers them. Mods declines requests without an interactive
+channel. Supported forms are empty confirmations, one boolean, or one string
+enum with up to eight choices. Mods declines free text, multi-field forms and
+URL flows. The tool's `mcp-timeout` includes time spent on a server's prompt.
+
+### DeepSeek Harness Computer Use
+
+Install [DeepSeek Harness and its dsh command](https://api-docs.deepseek.com/zh-cn/guides/computer_use/).
+On macOS 14 or later, grant the DSH helper Accessibility and Screen Recording
+access and use the absolute path from `command -v dsh`. Merge this example into
+`mods.yml` and supply `DEEPSEEK_API_KEY` for the built-in DeepSeek provider.
+
+```yaml
+mcp-servers:
+  dsh_cua:
+    type: stdio
+    command: /usr/local/bin/dsh
+    args: ["--profile", "cua-mcp"]
+    env:
+      - DSH_CUA_CONSENT=elicit
+mcp-timeout: 3m
+```
+
+On native Windows 11 x64, use `command: cmd` and
+`args: ["/c", "dsh", "--profile", "cua-mcp"]`. The timeout above is a global
+example that allows time for an interactive decision. Adjust it to your workload.
+
+```sh
+mods --list-tools
+mods -a deepseek -m deepseek-flash --no-save "First call dsh_cua_cua_get_api_reference. Then use Computer Use to read the Calculator display without pressing any keys."
+```
+
+Open Calculator first. Look for `dsh_cua_cua_get_api_reference`,
+`dsh_cua_cua_run_code` and `dsh_cua_cua_reset` in the tool list. Review the
+program before running it, then check the application or pointer access requested
+by DSH. With `--chat`, the [DSH connection](https://deepseek-harness.github.io/deepseek-harness/en/guide/computer-use-mcp)
+can retain program state and app permissions across turns. Reset clears program
+state and keeps grants. End the chat to close the connection.
+
+Screenshots go to the model provider. `--no-save` disables Mods session storage.
+DSH may still keep its own screenshots and logs. Keep private data out of view.
+
 ## web_search
 
 Enable `web_search` with `web-search: true` or `--web-search`. It uses the

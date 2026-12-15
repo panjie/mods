@@ -121,13 +121,15 @@ func RegisterMedia(r *Registry, cfg FilesystemConfig) error {
 
 func (r *Registry) ConfigureMedia(images, audio bool, messages []proto.Message, videoEnabled ...bool) {
 	video := len(videoEnabled) > 0 && videoEnabled[0]
+	// MCP tools also consume the request budget when filesystem tools are off.
+	if r.images == nil {
+		r.images = &imageSearchState{}
+	}
 	// Seed history even on audio-only endpoints before removing image aliases.
 	r.ConfigureImages(true, messages)
-	if r.images != nil {
-		r.images.allowImages = images
-		r.images.allowAudio = audio
-		r.images.allowVideo = video
-	}
+	r.images.allowImages = images
+	r.images.allowAudio = audio
+	r.images.allowVideo = video
 	if !images {
 		r.ConfigureImages(false, nil)
 	}
@@ -149,6 +151,29 @@ func (r *Registry) ConfigureMedia(images, audio bool, messages []proto.Message, 
 		delete(r.tools, "fs_find_media")
 		delete(r.tools, "fs_read_media")
 	}
+}
+
+// ReserveToolMedia charges an entire validated external result against the same
+// history and native read budget. A rejected batch consumes no capacity.
+func (r *Registry) ReserveToolMedia(batch []proto.MediaAttachment) error {
+	s := r.images
+	if s == nil {
+		return fmt.Errorf("tool media support is not configured")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.usage
+	for _, a := range batch {
+		if !(a.Kind == "image" && s.allowImages || a.Kind == "audio" && s.allowAudio || a.Kind == "video" && s.allowVideo) {
+			return fmt.Errorf("selected provider does not support %s tool results", a.Kind)
+		}
+		next.Add(a)
+		if err := next.Validate(); err != nil {
+			return err
+		}
+	}
+	s.usage = next
+	return nil
 }
 
 func (s *imageSearchState) readMedia(ctx context.Context, root string, safeDirs []string, data json.RawMessage, imageOnly bool) (proto.ToolResult, error) {

@@ -99,6 +99,13 @@ func RegisterTools(ctx context.Context, cfg *Config, registry *toolregistry.Regi
 				Call: func(ctx context.Context, data json.RawMessage) (string, error) {
 					return session.ToolCall(ctx, capturedSname, capturedToolName, data)
 				},
+				CallResult: func(ctx context.Context, data json.RawMessage) (proto.ToolResult, error) {
+					result, err := session.call(ctx, capturedSname, capturedToolName, data)
+					if err != nil {
+						return proto.ToolResult{}, err
+					}
+					return toolResult(ctx, registry, name, result)
+				},
 			}); err != nil {
 				_ = release()
 				return err
@@ -148,6 +155,7 @@ type ToolSession struct {
 }
 
 type toolServerSession struct {
+	consent      consentHandler
 	client       *client.Client
 	cancel       context.CancelFunc
 	tools        []mcp.Tool
@@ -182,7 +190,8 @@ func NewToolSession(ctx context.Context, cfg *Config) (*ToolSession, error) {
 				}
 			}()
 			var err error
-			cli, err = initClient(connectionCtx, setupCtx, server)
+			ss := &toolServerSession{cancel: cancel}
+			cli, err = initClient(connectionCtx, setupCtx, server, &ss.consent)
 			if err != nil && setupCtx.Err() != nil {
 				err = setupCtx.Err()
 			}
@@ -216,7 +225,8 @@ func NewToolSession(ctx context.Context, cfg *Config) (*ToolSession, error) {
 			if server.Type == "http" || server.Type == "sse" {
 				origin, _ = approval.NormalizeRemoteOrigin(server.URL)
 			}
-			session.servers[sname] = &toolServerSession{client: cli, cancel: cancel, tools: tools.Tools, remoteOrigin: origin}
+			ss.client, ss.tools, ss.remoteOrigin = cli, tools.Tools, origin
+			session.servers[sname] = ss
 			mu.Unlock()
 			retained = true
 			return nil
@@ -258,31 +268,50 @@ func (s *ToolSession) Close() error {
 }
 
 func (s *ToolSession) ToolCall(ctx context.Context, sname, tool string, data []byte) (string, error) {
+	result, err := s.call(ctx, sname, tool, data)
+	if err != nil {
+		return "", err
+	}
+	return toolResultText(result)
+}
+
+func (s *ToolSession) call(ctx context.Context, sname, tool string, data []byte) (*mcp.CallToolResult, error) {
 	server, ok := s.servers[sname]
 	if !ok {
-		return "", fmt.Errorf("mcp: server is not available: %q", sname)
+		return nil, fmt.Errorf("mcp: server is not available: %q", sname)
 	}
 	var args map[string]any
 	if len(data) > 0 {
 		if err := json.Unmarshal(data, &args); err != nil {
-			return "", fmt.Errorf("mcp: %w: %s", err, string(data))
+			return nil, fmt.Errorf("mcp: %w: %s", err, string(data))
 		}
 	}
 
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	if server.client == nil {
-		return "", fmt.Errorf("mcp: server is closed: %q", sname)
+		return nil, fmt.Errorf("mcp: server is closed: %q", sname)
 	}
 	request := mcp.CallToolRequest{}
 	request.Params.Name = tool
 	request.Params.Arguments = args
+	// The connection may outlive this turn. Only this invocation may answer
+	// reverse requests, including when the transport is pooled across turns.
+	end := server.consent.bind(ctx, sname, tool)
+	defer end()
 	result, err := server.client.CallTool(ctx, request)
 	if err != nil {
 		s.invalid.Store(true)
-		return "", fmt.Errorf("mcp: %w", err)
+		if ctx.Err() != nil {
+			// A timed-out program must not receive new calls or prompt on a
+			// later turn while the invalid pool entry waits for replacement.
+			server.cancel()
+			_ = server.client.Close()
+			server.client = nil
+		}
+		return nil, fmt.Errorf("mcp: %w", err)
 	}
-	return toolResultText(result)
+	return result, nil
 }
 
 func InputSchema(tool mcp.Tool) map[string]any {
@@ -303,25 +332,31 @@ func InputSchema(tool mcp.Tool) map[string]any {
 
 // InitClient creates and initializes an MCP client.
 func InitClient(ctx context.Context, server MCPServerConfig) (*client.Client, error) {
-	return initClient(ctx, ctx, server)
+	return initClient(ctx, ctx, server, nil)
 }
 
 // initClient starts the transport with its lifetime context while using the
 // bounded setup context for protocol initialization. The caller must cancel
 // lifetimeCtx if setup expires while Start is waiting for an SSE endpoint.
-func initClient(lifetimeCtx, setupCtx context.Context, server MCPServerConfig) (*client.Client, error) {
+func initClient(lifetimeCtx, setupCtx context.Context, server MCPServerConfig, consent *consentHandler) (*client.Client, error) {
 	var cli *client.Client
 	var err error
 
 	switch server.Type {
 	case "", "stdio":
 		env := mcpSubprocessEnv(server)
-		cli, err = client.NewStdioMCPClientWithOptions(
+		// The convenience constructor starts stdio with context.Background.
+		// Start it below with the connection lifetime so pending forms expire
+		// on shutdown and a stuck helper cannot hold up cancellation.
+		stdio := transport.NewStdioWithOptions(
 			server.Command,
 			env,
 			server.Args,
 			transport.WithCommandFunc(func(ctx context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
 				cmd := exec.CommandContext(ctx, command, args...)
+				// Let Close deliver EOF before forcing an unresponsive helper out.
+				cmd.Cancel = nil
+				cmd.WaitDelay = 2 * time.Second
 				// env passed in here is the filtered env from above; it
 				// already contains everything we want the subprocess to
 				// see, so don't append os.Environ() again.
@@ -330,6 +365,7 @@ func initClient(lifetimeCtx, setupCtx context.Context, server MCPServerConfig) (
 				return cmd, nil
 			}),
 		)
+		cli = client.NewClient(stdio)
 	case "sse":
 		if err = validateMCPRemoteURL(server.URL); err == nil {
 			cli, err = client.NewSSEMCPClient(server.URL, client.WithHTTPClient(mcpHTTPClient()))
@@ -346,6 +382,9 @@ func initClient(lifetimeCtx, setupCtx context.Context, server MCPServerConfig) (
 		return nil, fmt.Errorf("failed to create MCP client: %w", err)
 	}
 
+	if _, ok := cli.GetTransport().(transport.BidirectionalInterface); ok && consent != nil {
+		client.WithElicitationHandler(consent)(cli)
+	}
 	if err := cli.Start(lifetimeCtx); err != nil {
 		cli.Close() //nolint:errcheck,gosec
 		return nil, fmt.Errorf("failed to start MCP client: %w", err)

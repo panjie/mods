@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"time"
 
 	"github.com/panjie/mods/internal/proto"
@@ -48,6 +49,8 @@ type toolOperationStatusMsg struct {
 }
 
 type toolReviewItem struct {
+	consent      context.Context // only set for an in-flight MCP form
+	choices      int
 	name         string
 	args         []byte
 	summary      string
@@ -85,7 +88,10 @@ const (
 	reviewActionApprove
 )
 
+type consentExpiredMsg struct{ resp chan reviewResponse }
+
 type reviewResponse struct {
+	choice int // one-based MCP option, zero declines
 	action reviewAction
 }
 

@@ -432,6 +432,10 @@ mcp-servers:
 Inspect what's available with `mods --list-mcps` and `mods --list-tools`. MCP is
 optional: everything built into Mods works without it.
 
+MCP tools can return images and audio to compatible providers and ask for an
+interactive decision. See [DeepSeek Harness Computer Use](docs/tools.md#deepseek-harness-computer-use)
+for a desktop automation example.
+
 ### Skills
 
 Skills are folders with a `SKILL.md` that teach Mods a workflow. They load on

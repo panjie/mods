@@ -693,3 +693,35 @@ func TestACPFullControlChoicePersistsAcrossTurns(t *testing.T) {
 	}
 	require.Equal(t, int64(4), rounds.Load())
 }
+
+func TestACPMCPConsentChoices(t *testing.T) {
+	h := newACPHarness(t, acpTestConfig(t), testDB(t))
+	resp := h.request(acp.MethodSessionNew, acp.NewSessionRequest{Cwd: t.TempDir()})
+	var created acp.NewSessionResponse
+	require.NoError(t, json.Unmarshal(resp.Result, &created))
+	s, ok := h.agent.session(created.SessionID)
+	require.True(t, ok)
+	for _, tc := range []struct {
+		option string
+		want   app.ReviewDecision
+	}{
+		{"choice-1", app.ReviewChoice(1)}, {"deny", app.ReviewDeny}, {"full-control", app.ReviewDeny}, {"allow-once", app.ReviewDeny},
+	} {
+		done := make(chan app.ReviewDecision, 1)
+		go func() {
+			decision, err := h.agent.reviewFunc(s)(t.Context(), app.ReviewRequest{ID: "cua", Tool: "dsh_run", Headline: "MCP permission", Choices: []string{"Deny", "Allow Calendar"}})
+			if err != nil {
+				t.Error(err)
+			}
+			done <- decision
+		}()
+		req := h.nextRequest()
+		var perm acp.RequestPermissionRequest
+		require.NoError(t, json.Unmarshal(req.Params, &perm))
+		require.Len(t, perm.Options, 3)
+		require.Equal(t, "deny", perm.Options[0].OptionID)
+		require.Equal(t, "Allow Calendar", perm.Options[2].Name)
+		h.respond(req.ID, acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: tc.option}})
+		require.Equal(t, tc.want, <-done)
+	}
+}

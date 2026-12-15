@@ -29,6 +29,7 @@ func (m *Mods) setupStreamContext(content string) error {
 	m.compactedPrefix = nil
 	m.compactedText = ""
 	m.compactedRetained = 0
+	m.foldedToolMedia = nil
 	m.historyArchive = nil
 	m.toolSelectionInsertAt = -1
 	if todoItemsAllCompleted(m.todoItems) {
@@ -163,13 +164,14 @@ func (m *Mods) setupStreamContext(content string) error {
 				),
 			}
 		}
-		for _, msg := range saved {
-			if msg.Role != proto.RoleSystem {
-				m.messages = append(m.messages, msg)
-			}
-		}
+		view, folded, foldedAttachments := foldHistoricalToolMedia(saved)
+		m.foldedToolMedia = folded
+		m.messages = append(m.messages, view...)
 		if items := todoItemsFromMessages(saved); len(items) > 0 {
 			m.todoItems = items
+		}
+		if foldedAttachments > 0 {
+			debug.Printf("Session: folded %d earlier-turn tool media attachment(s) from %d tool message(s)", foldedAttachments, len(folded))
 		}
 		debug.Printf("Session: read %d messages from %s", len(saved), cfg.SessionReadFromID[:min(ShortIDLength, len(cfg.SessionReadFromID))])
 	}

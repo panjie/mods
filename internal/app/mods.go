@@ -71,8 +71,13 @@ type Mods struct {
 	// compactedPrefix retains original history independently of the model view.
 	compactedPrefix   []proto.Message
 	compactedRetained int // verbatim user messages duplicated in the model view
-	historyArchive    *stream.Transcript
-	compactedText     string
+	// foldedToolMedia retains original earlier-turn RoleTool messages whose raw
+	// media bytes were folded into text references in the model view, keyed by
+	// 0-based non-system history index so Messages() and compaction preserve
+	// the complete saved transcript.
+	foldedToolMedia map[int]proto.Message
+	historyArchive  *stream.Transcript
+	compactedText   string
 	// retryCheckpoint contains only completed model/tool rounds. Failed streams
 	// may append partial assistant messages, so their history is not resumable.
 	retryCheckpoint         *completionCheckpoint
@@ -283,9 +288,11 @@ func (m *Mods) Messages() []proto.Message {
 		messages = m.transcript.Snapshot()
 	}
 	if len(m.compactedPrefix) > 0 {
-		return restoreCompactedTranscript(m.compactedPrefix, messages, m.compactedRetained)
+		messages = restoreCompactedTranscript(m.compactedPrefix, messages, m.compactedRetained)
+	} else {
+		messages = cloneCompletionMessages(messages)
 	}
-	return cloneCompletionMessages(messages)
+	return restoreFoldedToolMedia(messages, m.foldedToolMedia)
 }
 
 // TokenUsage returns token consumption accumulated for this interaction.

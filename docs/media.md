@@ -53,14 +53,20 @@ image interpretation depends on the provider. Unsupported formats require
 conversion before reading.
 
 Each conversation request is bounded to 64 images and 20 MiB of raw image data,
-including saved history and earlier tool rounds; image request bodies are also
-bounded to 40 MiB before provider-specific overrides. Splitting reads into
-batches does not remove cumulative context costs.
+including saved user attachments and tool rounds within the active turn; image
+request bodies are also bounded to 40 MiB before provider-specific overrides.
+Splitting reads into batches within a turn does not remove cumulative context
+costs.
 
 Failed reads and unfinished scans are reported as incomplete, not as
 non-matches. For large collections, use smaller scopes in fresh conversations.
-Continuing a saved conversation preserves tool images and source labels;
-discovery cursors expire with the request, so resume by enumerating again.
+Saved sessions preserve original tool-result media and source labels in storage;
+when continuing a conversation in a later turn, earlier-turn tool media is
+folded to source-path references in the model request view (so follow-up turns
+do not re-upload prior tool reads or exhaust the media budget, and the model can
+re-read files via tools if needed), while user-attached media from earlier turns
+continues to be replayed. Discovery cursors expire with the request, so resume
+by enumerating again.
 Visual recognition can be uncertain, especially for small or blurred text; ask
 for supporting text snippets and uncertain cases.
 
@@ -162,6 +168,8 @@ Long-video splitting and automatic context compaction are not implemented.
 | Videos per tool read | 1 |
 | Video per conversation | 5 minutes, sampled at 2 fps (1200-frame budget) |
 
-These are cumulative across input, saved history, and earlier tool rounds.
-Splitting work into batches does not remove context costs. Failed or unread
+These are cumulative across user input, saved user attachments, and tool rounds
+within the active turn (earlier-turn tool-result media is folded to source-path
+references on replay while remaining preserved in saved sessions). Splitting
+work into batches within a turn does not remove context costs. Failed or unread
 files are reported as incomplete, not as non-matches.

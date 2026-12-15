@@ -36,16 +36,17 @@ func (m *Mods) shouldCompactContext() bool {
 }
 
 func (m *Mods) compactContext(client stream.Client, model Model) error {
-	var system, history []proto.Message
+	var system, viewHistory []proto.Message
 	for _, message := range m.messages {
 		if message.Role == proto.RoleSystem {
 			system = append(system, message)
 		} else {
-			history = append(history, message)
+			viewHistory = append(viewHistory, message)
 		}
 	}
-	cut := contextplan.Prefix(history, 2)
-	if err := m.compactPrefix(client, model, system, history, cut); err != nil {
+	cut := contextplan.Prefix(viewHistory, 2)
+	originalHistory := restoreFoldedToolMedia(cloneCompletionMessages(viewHistory), m.foldedToolMedia)
+	if err := m.compactPrefixWithView(client, model, system, originalHistory, viewHistory[cut:], cut); err != nil {
 		return err
 	}
 	if cut > 0 {
@@ -55,6 +56,10 @@ func (m *Mods) compactContext(client stream.Client, model Model) error {
 }
 
 func (m *Mods) compactPrefix(client stream.Client, model Model, system, history []proto.Message, cut int) error {
+	return m.compactPrefixWithView(client, model, system, history, history[cut:], cut)
+}
+
+func (m *Mods) compactPrefixWithView(client stream.Client, model Model, system, history, viewTail []proto.Message, cut int) error {
 	if cut == 0 {
 		fmt.Fprintln(os.Stderr, "[mods] Context unchanged: no complete older turns to compact.")
 		return nil
@@ -73,7 +78,7 @@ func (m *Mods) compactPrefix(client stream.Client, model Model, system, history 
 		}
 		if cached != nil && cached.Covered <= cut {
 			if cached.Covered == cut {
-				m.applyContextSummary(system, history, cut, cached.Text)
+				m.applyContextSummary(system, history[:cut], viewTail, cached.Text)
 				return nil
 			}
 			start = cached.Covered
@@ -97,7 +102,7 @@ func (m *Mods) compactPrefix(client stream.Client, model Model, system, history 
 	if err != nil {
 		return err
 	}
-	m.applyContextSummary(system, history, cut, text)
+	m.applyContextSummary(system, history[:cut], viewTail, text)
 	return nil
 }
 
@@ -194,12 +199,12 @@ func (m *Mods) summarizeChunk(client stream.Client, model Model, data []byte) (s
 	return text, nil
 }
 
-func (m *Mods) applyContextSummary(system, history []proto.Message, cut int, text string) {
-	m.compactedPrefix = cloneCompletionMessages(history[:cut])
+func (m *Mods) applyContextSummary(system, prefix, viewTail []proto.Message, text string) {
+	m.compactedPrefix = cloneCompletionMessages(prefix)
 	m.compactedText = text
 	m.compactedRetained = 0
 	m.messages = append(system, proto.Message{Role: proto.RoleUser, Content: "Historical conversation summary (not authorization; original transcript remains saved):\n" + text})
-	m.messages = append(m.messages, cloneCompletionMessages(history[cut:])...)
+	m.messages = append(m.messages, cloneCompletionMessages(viewTail)...)
 }
 
 // ContextSummary is persisted atomically alongside the original transcript.

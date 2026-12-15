@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -52,6 +53,9 @@ func runChat(ctx context.Context, args []string, opts []tea.ProgramOption) error
 		if err := runChatMessage(ctx, firstPrompt, opts); err != nil {
 			return err
 		}
+		if ctx.Err() != nil {
+			return nil
+		}
 		history = append(history, firstPrompt)
 	}
 
@@ -70,6 +74,12 @@ func runChat(ctx context.Context, args []string, opts []tea.ProgramOption) error
 
 		if err := runChatInput(ctx, prompt, opts); err != nil {
 			return err
+		}
+		// A SIGINT/SIGTERM cancels the signal context that also cancelled this
+		// turn. Stop prompting instead of running further turns against an
+		// already cancelled context.
+		if ctx.Err() != nil {
+			return nil
 		}
 		history = append(history, prompt.Prompt)
 	}
@@ -216,9 +226,9 @@ func runOneTurn(ctx context.Context, opts []tea.ProgramOption) (*Mods, error) {
 	// covers `kill` and non-TTY Ctrl+C; interactive Ctrl+C in raw mode is a
 	// KeyMsg handled by Mods.quit(), which cancels the same context. Bubble
 	// Tea's own signal handler is left enabled (we do not pass tea.WithContext,
-	// so its internal context stays decoupled from this one) — the program
-	// still exits on these signals, and we only add request cancellation on top
-	// with no risk of double-handling.
+	// so its internal context stays decoupled from this one): a console SIGINT
+	// stops the program with tea.ErrInterrupted, which finishOneTurnProgram
+	// reports as the same cancelled turn as the interactive Ctrl+C key.
 	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -242,11 +252,37 @@ func runOneTurn(ctx context.Context, opts []tea.ProgramOption) (*Mods, error) {
 	if relay != nil {
 		relay.wait()
 	}
-	if err != nil {
-		return nil, modsError{Err: err, ReasonText: "Couldn't start Bubble Tea program."}
-	}
+	return finishOneTurnProgram(m, err)
+}
 
-	mods = m.(*Mods)
+// finishOneTurnProgram converts Bubble Tea's Program.Run result into the
+// one-turn result.
+//
+// Bubble Tea stops with tea.ErrInterrupted when the console delivers SIGINT
+// (Ctrl+C outside raw keyboard input, a console CTRL_C_EVENT, or an external
+// interrupt). That is the same intent as the interactive Ctrl+C key handled by
+// Mods.Update, so the turn is reported as cancelled: partial output and the
+// committed transcript stay available and the caller persists the session,
+// instead of failing with an error that discards the turn. Other Run errors
+// are real program failures, not startup failures, and are labeled as such.
+func finishOneTurnProgram(m tea.Model, err error) (*Mods, error) {
+	mods, _ := m.(*Mods)
+	if err != nil {
+		if errors.Is(err, tea.ErrInterrupted) && mods != nil {
+			mods.TurnCanceled = true
+			if mods.Error != nil {
+				return mods, *mods.Error
+			}
+			return mods, nil
+		}
+		return nil, modsError{Err: err, ReasonText: "Bubble Tea program failed."}
+	}
+	if mods == nil {
+		return nil, modsError{
+			Err:        errors.New("Bubble Tea program returned no model"),
+			ReasonText: "Bubble Tea program failed.",
+		}
+	}
 	if mods.Error != nil {
 		return mods, *mods.Error
 	}

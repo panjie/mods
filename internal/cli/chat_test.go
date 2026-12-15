@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image/color"
 	"strings"
 	"testing"
@@ -850,4 +852,56 @@ func TestChatPromptSoftWrapUsesTerminalWidthIndependentlyOfOutput(t *testing.T) 
 		model.resize(200)
 		require.Equal(t, 1, model.textarea.Height())
 	}
+}
+
+func TestFinishOneTurnProgramTreatsConsoleInterruptAsCancellation(t *testing.T) {
+	mods := &Mods{}
+	mods.Output = "partial answer"
+	interrupted := fmt.Errorf("%w: %w", tea.ErrProgramKilled, tea.ErrInterrupted)
+
+	result, err := finishOneTurnProgram(mods, interrupted)
+
+	require.NoError(t, err)
+	require.Same(t, mods, result)
+	require.True(t, result.TurnCanceled)
+	require.Equal(t, "partial answer", result.Output)
+}
+
+func TestFinishOneTurnProgramReportsOtherRunErrorsAsProgramFailure(t *testing.T) {
+	boom := errors.New("renderer stopped")
+
+	_, err := finishOneTurnProgram(&Mods{}, fmt.Errorf("%w: %w", tea.ErrProgramKilled, boom))
+
+	require.Error(t, err)
+	merr, ok := err.(modsError)
+	require.True(t, ok)
+	require.Equal(t, "Bubble Tea program failed.", merr.ReasonText)
+	require.ErrorIs(t, err, boom)
+	require.NotContains(t, err.Error(), "Couldn't start")
+}
+
+func TestFinishOneTurnProgramPropagatesTurnError(t *testing.T) {
+	mods := &Mods{}
+	want := modsError{Err: errors.New("boom"), ReasonText: "Turn failed."}
+	mods.Error = &want
+
+	result, err := finishOneTurnProgram(mods, nil)
+
+	require.Same(t, mods, result)
+	require.Equal(t, want, err)
+}
+
+func TestRunChatStopsAfterSignalCancelledItsContext(t *testing.T) {
+	withChatTest(t, "second\n", func(calls *[]string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		chatTurn = func(ctx context.Context, prompt string, _ []tea.ProgramOption) (*Mods, error) {
+			*calls = append(*calls, prompt)
+			cancel()
+			return &Mods{Config: turnConfig(ctx), TurnCanceled: true}, nil
+		}
+
+		require.NoError(t, runChat(ctx, []string{"first"}, nil))
+		require.Equal(t, []string{"first"}, *calls)
+	})
 }

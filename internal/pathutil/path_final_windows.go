@@ -4,17 +4,20 @@ package pathutil
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
 
-// resolvePlatformFinalPath resolves Windows reparse points, including directory
-// junctions. filepath.EvalSymlinks does not reliably expose the junction target
-// on every supported Windows build, while the kernel's final handle path does.
-func resolvePlatformFinalPath(path string) (string, error) {
-	pathPtr, err := windows.UTF16PtrFromString(path)
+// resolveExistingPath resolves Windows reparse points, including directory
+// junctions (including cross-volume junctions). Go's filepath.EvalSymlinks can
+// fail with ERROR_PATH_NOT_FOUND on paths traversing a directory junction,
+// while the kernel's final handle path resolves the full reparse chain directly.
+func resolveExistingPath(path string) (string, error) {
+	openPath := windowsExtendedPath(path)
+	pathPtr, err := windows.UTF16PtrFromString(openPath)
 	if err != nil {
 		return "", err
 	}
@@ -42,6 +45,10 @@ func resolvePlatformFinalPath(path string) (string, error) {
 			}
 			return "", fmt.Errorf("resolve final path name: %w", finalErr)
 		}
+		if n >= uint32(len(buffer)) {
+			buffer = make([]uint16, n+1)
+			continue
+		}
 		resolved := string(utf16.Decode(buffer[:n]))
 		switch {
 		case strings.HasPrefix(resolved, `\\?\UNC\`):
@@ -58,4 +65,21 @@ func resolvePlatformFinalPath(path string) (string, error) {
 			return resolved, nil
 		}
 	}
+}
+
+func windowsExtendedPath(path string) string {
+	if strings.HasPrefix(path, `\\?\`) {
+		return path
+	}
+	clean := filepath.Clean(path)
+	if len(clean) < 248 {
+		return clean
+	}
+	if strings.HasPrefix(clean, `\\`) {
+		return `\\?\UNC\` + strings.TrimPrefix(clean, `\\`)
+	}
+	if len(clean) >= 3 && clean[1] == ':' && clean[2] == '\\' {
+		return `\\?\` + clean
+	}
+	return clean
 }

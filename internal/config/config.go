@@ -14,6 +14,7 @@ import (
 
 	"github.com/adrg/xdg"
 	"github.com/caarlos0/env/v9"
+	"github.com/panjie/mods/internal/pathutil"
 	"github.com/panjie/mods/internal/prompts"
 	"github.com/panjie/mods/internal/proto"
 	"github.com/panjie/mods/internal/providerinfo"
@@ -395,7 +396,7 @@ func (c Config) ResolveWorkingDir() WorkingDir {
 		abs = input
 	}
 	canonical := filepath.Clean(abs)
-	if eval, err := filepath.EvalSymlinks(canonical); err == nil {
+	if eval, err := pathutil.EvalSymlinks(canonical); err == nil {
 		canonical = eval
 	}
 	return WorkingDir{

@@ -1,9 +1,9 @@
 package testutil
 
 import (
-	"path/filepath"
 	"testing"
 
+	"github.com/panjie/mods/internal/pathutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,7 +13,7 @@ import (
 // production paths with fixture paths must use the same canonical form.
 func CanonicalTempDir(tb testing.TB) string {
 	tb.Helper()
-	canonical, err := filepath.EvalSymlinks(tb.TempDir())
+	canonical, err := pathutil.EvalSymlinks(tb.TempDir())
 	require.NoError(tb, err)
 	return canonical
 }

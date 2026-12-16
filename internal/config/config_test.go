@@ -12,6 +12,7 @@ import (
 
 	"github.com/adrg/xdg"
 	"github.com/caarlos0/env/v9"
+	"github.com/panjie/mods/internal/pathutil"
 	"github.com/panjie/mods/internal/prompts"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -206,7 +207,7 @@ func TestWorkingDirectoryIsNotPersistentSetting(t *testing.T) {
 
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
-	canonical, err := filepath.EvalSymlinks(cwd)
+	canonical, err := pathutil.EvalSymlinks(cwd)
 	require.NoError(t, err)
 	cfg := Default()
 	// Old configuration cannot redirect tools or project-instruction loading.

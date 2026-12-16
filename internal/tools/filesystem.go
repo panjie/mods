@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/panjie/mods/internal/debug"
+	"github.com/panjie/mods/internal/pathutil"
 	"github.com/panjie/mods/internal/proto"
 )
 
@@ -49,14 +50,15 @@ func RegisterFilesystem(registry *Registry, cfg FilesystemConfig) error {
 		return err
 	}
 	if !registry.catalogueOnly {
-		root, err = filepath.EvalSymlinks(root)
-	}
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			debug.Printf("RegisterFilesystem: cwd %q does not exist, skipping filesystem tools", root)
-			return nil
+		resolved, evalErr := pathutil.EvalSymlinks(root)
+		if evalErr != nil {
+			if errors.Is(evalErr, fs.ErrNotExist) {
+				debug.Printf("RegisterFilesystem: cwd %q does not exist, skipping filesystem tools", root)
+				return nil
+			}
+			return evalErr
 		}
-		return err
+		root = resolved
 	}
 	safeDirs := cfg.SafeDirs
 	tools := []Tool{

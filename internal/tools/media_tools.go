@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/panjie/mods/internal/approval"
 	audioutil "github.com/panjie/mods/internal/audio"
 	imageutil "github.com/panjie/mods/internal/image"
+	"github.com/panjie/mods/internal/pathutil"
 	"github.com/panjie/mods/internal/proto"
 	videoutil "github.com/panjie/mods/internal/video"
 )
@@ -57,7 +59,10 @@ func RegisterMedia(r *Registry, cfg FilesystemConfig) error {
 		return err
 	}
 	if !r.catalogueOnly {
-		root, err = filepath.EvalSymlinks(root)
+		root, err = pathutil.EvalSymlinks(root)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	if err != nil {
 		return err

@@ -368,3 +368,19 @@ func TestDeepSeekStandaloneToolPolicy(t *testing.T) {
 	require.True(t, names["document_read"])
 	require.True(t, names["audio_transcribe"])
 }
+
+func TestBuildRegistrySkipsMissingWorkingDir(t *testing.T) {
+	cfg := cfgpkg.Default()
+	cfg.WorkingDir = filepath.Join(t.TempDir(), "missing-cwd")
+	cfg.MCPServers = nil
+	reg, err := BuildRegistry(context.Background(), &cfg, websearch.Config{}, "这个项目有几个分支", nil)
+	require.NoError(t, err)
+	defer func() { _ = reg.Close() }()
+
+	_, hasRead := reg.Tool("fs_read_file")
+	_, hasImages := reg.Tool("fs_find_images")
+	_, hasMedia := reg.Tool("fs_find_media")
+	require.False(t, hasRead)
+	require.False(t, hasImages)
+	require.False(t, hasMedia)
+}

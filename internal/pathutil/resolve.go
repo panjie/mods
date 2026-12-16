@@ -6,6 +6,14 @@ import (
 	"path/filepath"
 )
 
+// EvalSymlinks resolves symlinks and platform reparse points (such as Windows
+// directory junctions) for an existing path. On Windows it delegates directly
+// to the kernel's final handle path because filepath.EvalSymlinks fails on
+// paths traversing cross-volume directory junctions.
+func EvalSymlinks(path string) (string, error) {
+	return resolveExistingPath(path)
+}
+
 // ResolveThroughExistingParent resolves path through symlinks by walking up
 // to the closest existing ancestor, evaluating that ancestor's symlinks, and
 // re-appending the missing components. This lets callers canonicalize paths
@@ -29,11 +37,7 @@ func ResolveThroughExistingParent(path string) (string, error) {
 		existing = parent
 	}
 
-	existingEval, err := filepath.EvalSymlinks(existing)
-	if err != nil {
-		return "", err
-	}
-	existingEval, err = resolvePlatformFinalPath(existingEval)
+	existingEval, err := EvalSymlinks(existing)
 	if err != nil {
 		return "", err
 	}

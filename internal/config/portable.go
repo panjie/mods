@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/panjie/mods/internal/pathutil"
 )
 
 // portableDir returns the directory containing the running executable,
@@ -14,7 +16,7 @@ func portableDir() string {
 	if err != nil {
 		return ""
 	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
+	if real, err := pathutil.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
 	return filepath.Dir(exe)

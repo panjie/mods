@@ -12,6 +12,7 @@ import (
 
 	"github.com/panjie/mods/internal/approval"
 	"github.com/panjie/mods/internal/media"
+	"github.com/panjie/mods/internal/pathutil"
 	"github.com/panjie/mods/internal/proto"
 )
 
@@ -24,7 +25,7 @@ func RegisterImages(r *Registry, cfg FilesystemConfig) error {
 		return err
 	}
 	if !r.catalogueOnly {
-		root, err = filepath.EvalSymlinks(root)
+		root, err = pathutil.EvalSymlinks(root)
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

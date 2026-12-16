@@ -2,6 +2,8 @@
 
 package pathutil
 
-func resolvePlatformFinalPath(path string) (string, error) {
-	return path, nil
+import "path/filepath"
+
+func resolveExistingPath(path string) (string, error) {
+	return filepath.EvalSymlinks(path)
 }

@@ -81,3 +81,15 @@ func TestAudioBatchLimitAndImageAlias(t *testing.T) {
 	require.NotContains(t, r.tools, "fs_read_media")
 	require.NotContains(t, r.tools, "fs_read_images")
 }
+
+func TestRegisterMediaSkipsMissingRoot(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	r := NewRegistry()
+	cfg := FilesystemConfig{Root: missing}
+	require.NoError(t, RegisterFilesystem(r, cfg))
+	require.NoError(t, RegisterImages(r, cfg))
+	require.NoError(t, RegisterMedia(r, cfg))
+	require.NotContains(t, r.tools, "fs_read_file")
+	require.NotContains(t, r.tools, "fs_find_images")
+	require.NotContains(t, r.tools, "fs_find_media")
+}

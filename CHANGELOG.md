@@ -7,12 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-27
+
+This release includes the following changes since v5.2.0.
+
+### Added
+- Editor integration through the Agent Client Protocol: `mods --acp` serves ACP v1 over stdio for clients such as Zed, including session replay, streaming updates, permission prompts, and session modes while keeping conversations in ordinary mods sessions.
+- Native MCP image and audio results within the shared media limits, plus interactive `elicitation/create` consent prompts on bidirectional MCP servers.
+- `-s` / `--show-token-usage` now reports interaction statistics: token usage (including cached and reasoning tokens and output throughput), elapsed-time breakdowns, model rounds, tool-call outcomes, retries, and context compactions.
+- Richer interactive activity UI: folded thinking summaries, a redesigned status footer, and updated plan panels.
+
 ### Changed
-- Collapsed tool activity now folds failed calls as well and summarizes the operation, success, and failure counts; the short failure diagnostic stays on the collapsed line while the full output waits for `Ctrl+O`.
-- `todo_write` guidance now requires the model to report why each step remains unfinished whenever it ends a turn with a partial plan, instead of only reporting blockers.
+- Consecutive tool calls fold into counted summary lines with operation, success, and failure counts; failures stay visible with a short diagnostic, and `Ctrl+O` expands folded activity and thinking.
+- Ordered todo lists keep their item numbers when pending steps use `[ ]`/`[x]` task markers, and `todo_write` guidance now requires the model to explain why unfinished steps remain at the end of a turn.
+- Streamlined `request_user_input` selection UX and form layout.
 
 ### Fixed
-- Ordered todo lists in rendered Markdown replies keep their item numbers when pending steps use `[ ]`/`[x]` task markers (glamour replaces the number with a checkbox for such items; mods now escapes the marker in ordered lists so the number survives).
+- Earlier-turn tool media is folded into source-path references when replaying a saved conversation, preserving the active-turn media budget while retaining original media in session storage.
+- Console interrupts now cancel the current turn cleanly and stop chat prompting instead of discarding partial output.
+- Windows directory junctions are resolved via kernel final paths.
+- `request_user_input` forms support default prefills, enforce multi-field requirements, and render more compactly.
 
 ## [5.2.0] - 2026-11-20
 
@@ -198,7 +212,8 @@ This release includes the following changes since v4.5.0.
 - Review deadlock in pipe mode and Ctrl+C deadlock on review channel.
 - Cross-platform compatibility; glamour newline collapsing; empty LLM response due to low MaxTokens.
 
-[Unreleased]: https://github.com/panjie/mods/compare/v5.2.0...HEAD
+[Unreleased]: https://github.com/panjie/mods/compare/v5.5.0...HEAD
+[5.5.0]: https://github.com/panjie/mods/compare/v5.2.0...v5.5.0
 [5.2.0]: https://github.com/panjie/mods/compare/v5.1.0...v5.2.0
 [5.0.0]: https://github.com/panjie/mods/compare/v4.5.0...v5.0.0
 [3.2.0]: https://github.com/panjie/mods/compare/v3.0.0...v3.2.0

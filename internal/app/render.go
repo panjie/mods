@@ -204,31 +204,50 @@ func (m *Mods) statusFooterView() string {
 		return m.reviewer.renderBanner(m.width, m.Styles.Interaction, m.height)
 	}
 
-	var opLine string
+	var op string
 	if m.showOperationStatus && !m.Config.HideToolStatus {
-		if op := strings.TrimSpace(m.getActiveOperation()); op != "" {
-			opLine = m.operationStatusLine()
-		}
-	}
-
-	footer := opLine
-	if m.spinnerVisible() {
-		if spin := m.spinnerLine(); spin != "" {
-			if opLine != "" {
-				footer = spin + " " + opLine
-			} else {
-				footer = spin
+		if active := strings.TrimSpace(m.getActiveOperation()); active != "" {
+			// When a completed tool call was already appended into the inline
+			// activity block right above, avoid duplicating it in the footer
+			// while waiting for the next model response.
+			if !(isShellCompletionStatus(active) && m.hasTrailingToolResultBlock()) {
+				op = active
 			}
 		}
 	}
 
-	if m.width > 0 {
+	var elapsed time.Duration
+	if a, ok := m.anim.(Anim); ok {
+		elapsed = a.Elapsed()
+	}
+
+	var footer string
+	if m.spinnerVisible() {
+		if op != "" {
+			if spin := m.spinnerLineFor(true); spin != "" {
+				footer = "  " + spin + " " + m.operationStatusLineFor(op, elapsed)
+			} else {
+				footer = "  " + m.operationStatusLineFor(op, elapsed)
+			}
+		} else if spin := m.spinnerLineFor(false); spin != "" {
+			footer = "  " + spin
+		}
+	} else if op != "" {
+		footer = "  " + m.operationStatusLineFor(op, 0)
+	}
+
+	if m.width > 0 && footer != "" {
 		footer = ansi.Truncate(footer, m.width, "…")
 	}
 	if hint := m.activityHelp(); hint != "" {
 		footer += "\n" + hint
 	}
 	return strings.TrimPrefix(footer, "\n")
+}
+
+func (m *Mods) hasTrailingToolResultBlock() bool {
+	_, ok := m.trailingToolResultBlockMarker()
+	return ok
 }
 
 // todoPlanLine renders the persistent plan progress line shown above the
@@ -275,12 +294,17 @@ func (m *Mods) spinnerVisible() bool {
 // spinnerLine uses a single indicator beside an operation, or a phase label
 // when no detailed operation is visible. Test models retain their own View.
 func (m *Mods) spinnerLine() string {
+	hasOp := m.showOperationStatus && !m.Config.HideToolStatus && strings.TrimSpace(m.getActiveOperation()) != ""
+	return m.spinnerLineFor(hasOp)
+}
+
+func (m *Mods) spinnerLineFor(hasOp bool) string {
 	phase := m.spinnerPhase()
 	if a, ok := m.anim.(Anim); ok {
 		a.Styles = m.Styles
 		a.SetPhase(phase)
 		m.anim = a
-		if m.showOperationStatus && !m.Config.HideToolStatus && strings.TrimSpace(m.getActiveOperation()) != "" {
+		if hasOp {
 			return a.Indicator()
 		}
 	}
@@ -288,23 +312,82 @@ func (m *Mods) spinnerLine() string {
 }
 
 func (m *Mods) operationStatusLine() string {
-	text := m.getActiveOperation()
-	text = TruncateOperationStatus(text, m.width)
+	return m.operationStatusLineFor(m.getActiveOperation(), 0)
+}
+
+func (m *Mods) operationStatusLineFor(text string, elapsed time.Duration) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
 	if line := m.shellCompletionStatusLine(text); line != "" {
 		return line
 	}
-	if line := m.runningShellStatusLine(text); line != "" {
-		return line
+	i := m.Styles.Interaction
+	elapsedLabel := ui.FormatElapsed(elapsed)
+	// Budget excludes the two-space margin + spinner glyph + space (4 cells).
+	availWidth := 0
+	if m.width > 4 {
+		availWidth = m.width - 4
 	}
-	return statusBadge("Running", m.Styles.Interaction.Muted) + m.Styles.Comment.Render(" "+text)
+	verb, detail, tail := ui.SplitToolOperation(text)
+	if availWidth > 0 {
+		reserved := 0
+		if verb != "" {
+			reserved += ansi.StringWidth(verb) + 1
+		}
+		if elapsedLabel != "" {
+			reserved += ansi.StringWidth(" · " + elapsedLabel)
+		}
+		if tail != "" {
+			// Keep a compact tail if room permits; drop tail before verb.
+			tailBudget := availWidth - reserved - 3
+			if tailBudget > 8 {
+				tail = TruncateOperationStatus(tail, min(tailBudget, 36))
+				reserved += ansi.StringWidth(" · " + tail)
+			} else {
+				tail = ""
+			}
+		}
+		if detail != "" {
+			if detailBudget := availWidth - reserved; detailBudget > 0 {
+				detail = TruncateOperationStatus(detail, detailBudget)
+			} else {
+				detail = ""
+			}
+		}
+	}
+
+	var b strings.Builder
+	if verb != "" {
+		b.WriteString(i.Title.Render(verb))
+		if detail != "" {
+			b.WriteString(" ")
+			b.WriteString(i.Body.Render(detail))
+		}
+	} else {
+		b.WriteString(i.Body.Render(detail))
+	}
+	if tail != "" {
+		b.WriteString(i.Subtle.Render(" · "))
+		b.WriteString(i.Muted.Render(tail))
+	}
+	if elapsedLabel != "" {
+		b.WriteString(i.Subtle.Render(" · " + elapsedLabel))
+	}
+	return b.String()
 }
 
 func (m *Mods) shellCompletionStatusLine(text string) string {
+	i := m.Styles.Interaction
+	budget := max(1, m.activityMaxWidth()-4)
 	switch {
 	case strings.HasPrefix(text, "✓ "):
-		return statusBadge("Done", m.Styles.Interaction.Success) + m.Styles.Comment.Render(" "+strings.TrimPrefix(text, "✓ "))
+		rest := strings.TrimPrefix(text, "✓ ")
+		return i.Success.Render("✓") + " " + m.styleToolStatusBody(rest, false, budget)
 	case strings.HasPrefix(text, "✗ "):
-		return statusBadge("Failed", m.Styles.Interaction.Danger) + m.Styles.Comment.Render(" "+strings.TrimPrefix(text, "✗ "))
+		rest := strings.TrimPrefix(text, "✗ ")
+		return i.Danger.Render("✗") + " " + m.styleToolStatusBody(rest, true, budget)
 	default:
 		return ""
 	}
@@ -312,30 +395,6 @@ func (m *Mods) shellCompletionStatusLine(text string) string {
 
 func isShellCompletionStatus(text string) bool {
 	return strings.HasPrefix(text, "✓ ") || strings.HasPrefix(text, "✗ ")
-}
-
-func (m *Mods) runningShellStatusLine(text string) string {
-	if _, _, _, ok := runningShellStatus(text); !ok {
-		return ""
-	}
-	return statusBadge("Running", m.Styles.Interaction.Muted) + m.Styles.Comment.Render(" "+text)
-}
-
-func statusBadge(label string, style lipgloss.Style) string {
-	return style.Render(fmt.Sprintf("%-7s", label))
-}
-
-func runningShellStatus(text string) (prefix, command, suffix string, ok bool) {
-	for _, marker := range []string{"shell  ", "powershell  ", "process  ", "Shell - ", "PS - ", "Shell: ", "PS: "} {
-		if after, found := strings.CutPrefix(text, marker); found {
-			command, suffix, _ = strings.Cut(after, "  · last: ")
-			if suffix != "" {
-				suffix = "  · last: " + suffix
-			}
-			return marker, strings.TrimSpace(command), suffix, true
-		}
-	}
-	return "", "", "", false
 }
 
 func (m *Mods) appendToOutput(s string) {
@@ -393,6 +452,13 @@ func (m *Mods) toolResultOutputCmd(name string, data []byte, err error, output .
 }
 
 func (m *Mods) toolResultStatusWidth() int {
+	width := m.activityMaxWidth()
+	// Leave room for the unified two-space left margin so each result stays
+	// on one physical terminal line.
+	return max(1, width-2)
+}
+
+func (m *Mods) activityMaxWidth() int {
 	width := m.width
 	if m.Config != nil && m.Config.WordWrap > 0 && (width <= 0 || m.Config.WordWrap < width) {
 		width = m.Config.WordWrap
@@ -400,36 +466,118 @@ func (m *Mods) toolResultStatusWidth() int {
 	if width <= 0 {
 		width = 80
 	}
-	// The TTY activity line has a four-cell rail ("  │ "). Leave room for it so
-	// the result always remains a single physical line.
-	return max(1, width-4)
+	return width
+}
+
+func (m *Mods) clampActivityLine(line string) string {
+	maxWidth := m.activityMaxWidth()
+	if ansi.StringWidth(line) <= maxWidth {
+		return line
+	}
+	return ansi.Truncate(line, maxWidth, "…")
 }
 
 func (m *Mods) toolResultDisplayLine(status string) string {
-	const rail = "  │ "
+	i := m.Styles.Interaction
 	marker := ""
+	failed := false
 	switch {
 	case strings.HasPrefix(status, "✓ "):
 		marker = "✓"
 	case strings.HasPrefix(status, "✗ "):
 		marker = "✗"
+		failed = true
 	}
 	if marker == "" {
-		return m.Styles.Comment.Render(rail + status)
+		return m.clampActivityLine("  " + i.Muted.Render(status))
 	}
-	rest := strings.TrimPrefix(status, marker)
-	markerStyle := m.Styles.Interaction.Success
-	if marker == "✗" {
-		markerStyle = m.Styles.Interaction.Danger
+	rest := strings.TrimPrefix(status, marker+" ")
+	markerStyle := i.Success
+	if failed {
+		markerStyle = i.Danger
 	}
+	glyph := marker
 	if m.Config != nil && m.Config.NerdFontGlyphs {
-		if marker == "✓" {
-			marker = ui.NerdMark
+		if failed {
+			glyph = ui.NerdCross
 		} else {
-			marker = ui.NerdCross
+			glyph = ui.NerdMark
 		}
 	}
-	return m.Styles.Comment.Render(rail) + markerStyle.Render(marker) + m.Styles.Comment.Render(rest)
+	bodyBudget := max(1, m.activityMaxWidth()-4)
+	line := "  " + markerStyle.Render(glyph) + " " + m.styleToolStatusBody(rest, failed, bodyBudget)
+	return m.clampActivityLine(line)
+}
+
+func (m *Mods) styleToolStatusBody(rest string, failed bool, maxWidth int) string {
+	i := m.Styles.Interaction
+	verb, detail, tail := ui.SplitToolOperation(rest)
+	if maxWidth > 0 {
+		reserved := 0
+		if verb != "" {
+			reserved += ansi.StringWidth(verb)
+			if detail != "" {
+				reserved++
+			}
+		}
+		if tail != "" {
+			tailPart := " · " + tail
+			tailW := ansi.StringWidth(tailPart)
+			if detail != "" {
+				detailBudget := maxWidth - reserved - tailW
+				if detailBudget >= 10 {
+					detail = TruncateOperationStatus(detail, detailBudget)
+				} else {
+					// Preserve verb + tail when detail would be squeezed too thin.
+					detail = ""
+					if verb != "" {
+						reserved = ansi.StringWidth(verb)
+					}
+					if avail := maxWidth - reserved - 3; avail > 0 && tailW > maxWidth-reserved {
+						tail = TruncateOperationStatus(tail, avail)
+					}
+				}
+			} else if avail := maxWidth - reserved - 3; avail > 0 && tailW > maxWidth-reserved {
+				tail = TruncateOperationStatus(tail, avail)
+			}
+		} else if detail != "" {
+			if detailBudget := maxWidth - reserved; detailBudget > 0 {
+				detail = TruncateOperationStatus(detail, detailBudget)
+			}
+		}
+	}
+	var b strings.Builder
+	if verb != "" {
+		verbStyle := i.Body
+		if verb == "skill" || verb == "load skill" {
+			verbStyle = i.Info
+		}
+		b.WriteString(verbStyle.Render(verb))
+		if detail != "" {
+			b.WriteString(" ")
+			if verb == "skill" {
+				b.WriteString(i.Body.Render(detail))
+			} else {
+				b.WriteString(i.Muted.Render(detail))
+			}
+		}
+	} else {
+		b.WriteString(i.Muted.Render(detail))
+	}
+	if tail != "" {
+		b.WriteString(i.Subtle.Render(" · "))
+		if failed {
+			b.WriteString(i.Danger.Render(tail))
+		} else {
+			b.WriteString(i.Subtle.Render(tail))
+		}
+	}
+	return b.String()
+}
+
+func (m *Mods) toolResultFailureLine(failure string) string {
+	i := m.Styles.Interaction
+	return m.clampActivityLine("    " + i.Subtle.Render("└ ") + i.Muted.Render(failure))
 }
 
 func (m *Mods) appendToOutputWithDisplay(raw, display string) {
@@ -676,16 +824,21 @@ func (m *Mods) renderThoughtPanel(thought string) string {
 	return m.thoughtSummaryLine(thought)
 }
 
-// thoughtSummaryLine folds reasoning into one rail line, matching the
-// completed-tool-call summary style: a marker, the reasoning size, and the
-// first line as a preview so the user can tell whether it is worth expanding.
+// thoughtSummaryLine folds reasoning into one aligned summary line using a
+// calm accent diamond so thinking stays visually distinct from tool outcomes.
 func (m *Mods) thoughtSummaryLine(thought string) string {
-	width := max(1, m.toolResultStatusWidth())
-	line := fmt.Sprintf("✓ Thinking · %d chars", len([]rune(thought)))
+	i := m.Styles.Interaction
+	var b strings.Builder
+	b.WriteString("  ")
+	b.WriteString(i.Info.Render("◇"))
+	b.WriteString(" ")
+	b.WriteString(i.Body.Render("Thinking"))
+	b.WriteString(i.Subtle.Render(fmt.Sprintf(" · %d chars", len([]rune(thought)))))
 	if preview := OneLinePreview(thought); preview != "" {
-		line += "  ·  " + preview
+		b.WriteString(i.Subtle.Render(" · "))
+		b.WriteString(i.Muted.Render(preview))
 	}
-	return m.toolResultDisplayLine(ansi.Truncate(line, width, "…"))
+	return m.clampActivityLine(b.String())
 }
 
 // thoughtMarkdown formats reasoning content as a labelled markdown

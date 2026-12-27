@@ -142,7 +142,7 @@ func formFieldOrder[V any](argsData []byte, form map[string]V) []string {
 	return append(ordered, rest...)
 }
 
-const toolStatusSeparator = "  \u00b7 "
+const toolStatusSeparator = " \u00b7 "
 
 func toolStatusLine(prefix, summary, suffix, detail string, width int) string {
 	tail := suffix
@@ -155,7 +155,7 @@ func toolStatusLine(prefix, summary, suffix, detail string, width int) string {
 	}
 	full := prefix
 	if summary != "" {
-		full += "  " + summary
+		full += " " + summary
 	}
 	if tail != "" {
 		full += toolStatusSeparator + tail
@@ -167,13 +167,13 @@ func toolStatusLine(prefix, summary, suffix, detail string, width int) string {
 	// carry the information users need after a call completes.
 	if summary != "" {
 		if tail == "" {
-			if available := width - displayWidth(prefix) - len("  "); available > 0 {
-				return prefix + "  " + TruncateOperationStatus(summary, available)
+			if available := width - displayWidth(prefix) - 1; available > 0 {
+				return prefix + " " + TruncateOperationStatus(summary, available)
 			}
 		} else {
-			available := width - displayWidth(prefix) - len("  ") - displayWidth(toolStatusSeparator) - displayWidth(tail)
+			available := width - displayWidth(prefix) - 1 - displayWidth(toolStatusSeparator) - displayWidth(tail)
 			if available >= minToolSummaryWidth {
-				return prefix + "  " + TruncateOperationStatus(summary, available) + toolStatusSeparator + tail
+				return prefix + " " + TruncateOperationStatus(summary, available) + toolStatusSeparator + tail
 			}
 		}
 	}
@@ -209,10 +209,8 @@ func toolResultSummary(name string, data []byte) string {
 		}
 	case "request_user_input":
 		return OneLinePreview(ArgString(args, "question"))
-	case "process_run":
-		return ProcessCommandPreview(args)
-	case "shell_run", "powershell_run":
-		return ShellCommandPreview(ArgString(args, "command"))
+	case "process_run", "shell_run", "powershell_run":
+		return commandActivityPreview(name, args)
 	case "web_search":
 		return OneLinePreview(ArgString(args, "query"))
 	case "web_fetch":
@@ -221,7 +219,7 @@ func toolResultSummary(name string, data []byte) string {
 		skillName := OneLinePreview(ArgString(args, "name"))
 		if file := OneLinePreview(ArgString(args, "file")); file != "" {
 			if skillName != "" {
-				return skillName + "  (" + file + ")"
+				return skillName + " (" + file + ")"
 			}
 			return file
 		}

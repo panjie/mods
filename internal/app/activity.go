@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	toolregistry "github.com/panjie/mods/internal/tools"
+	"github.com/panjie/mods/internal/ui"
 )
 
 // Activity is presentation-only. The complete tool result remains in session
@@ -89,14 +90,41 @@ func (m *Mods) hasFoldableActivity() bool {
 	return false
 }
 
-// collapsedActivitySummary describes a folded run of tool calls. It always
-// carries the operation, success, and failure counts so hidden failures cannot
-// go unnoticed, and keeps the newest call's status as trailing context when
-// room allows. All-read runs use a friendlier label.
+// collapsedActivitySummary describes a folded run of tool calls in plain text.
+// It always carries the operation count and highlights any failures so hidden
+// errors cannot go unnoticed, and keeps the newest call as trailing context
+// when room allows. All-read runs use a friendlier label.
 func collapsedActivitySummary(records []activityRecord) string {
-	succeeded := 0
-	failed := 0
-	allRead := true
+	succeeded, failed, allRead := activityCounts(records)
+	last := activitySummaryContext(records, allRead)
+	if allRead {
+		noun := "files"
+		if len(records) == 1 {
+			noun = "file"
+		}
+		line := fmt.Sprintf("✓ Read %d %s", len(records), noun)
+		if last != "" {
+			line += " · " + last
+		}
+		return line
+	}
+	var line string
+	switch {
+	case failed == 0:
+		line = fmt.Sprintf("✓ %d tools", len(records))
+	case succeeded == 0:
+		line = fmt.Sprintf("✗ %d tools (%d failed)", len(records), failed)
+	default:
+		line = fmt.Sprintf("✗ %d tools (%d ok, %d failed)", len(records), succeeded, failed)
+	}
+	if last != "" {
+		line += " · " + last
+	}
+	return line
+}
+
+func activityCounts(records []activityRecord) (succeeded, failed int, allRead bool) {
+	allRead = true
 	for _, record := range records {
 		if record.failure != "" {
 			failed++
@@ -107,28 +135,77 @@ func collapsedActivitySummary(records []activityRecord) string {
 			allRead = false
 		}
 	}
-	marker := "✓"
-	if failed > 0 {
-		marker = "✗"
+	return succeeded, failed, allRead
+}
+
+func activitySummaryContext(records []activityRecord, allRead bool) string {
+	if len(records) == 0 {
+		return ""
 	}
-	if allRead {
-		return fmt.Sprintf("%s Read files · %d succeeded · %d failed", marker, succeeded, failed)
-	}
-	line := fmt.Sprintf("%s ×%d  %d succeeded · %d failed", marker, len(records), succeeded, failed)
 	last := records[len(records)-1].status
 	if rest, ok := strings.CutPrefix(last, "✓ "); ok {
 		last = rest
 	} else if rest, ok := strings.CutPrefix(last, "✗ "); ok {
 		last = rest
 	}
-	if last != "" {
-		line += "  ·  " + last
+	// Strip routine " · exit 0" so collapsed summaries stay concise.
+	last = strings.TrimSuffix(last, " · exit 0")
+	if allRead {
+		if target, ok := strings.CutPrefix(last, "read "); ok && strings.TrimSpace(target) != "" {
+			return strings.TrimSpace(target)
+		}
 	}
-	return line
+	return strings.TrimSpace(last)
+}
+
+func (m *Mods) renderCollapsedActivity(records []activityRecord) string {
+	i := m.Styles.Interaction
+	succeeded, failed, allRead := activityCounts(records)
+	last := activitySummaryContext(records, allRead)
+
+	marker := "✓"
+	markerStyle := i.Success
+	if failed > 0 {
+		marker = "✗"
+		markerStyle = i.Danger
+	}
+	if m.Config != nil && m.Config.NerdFontGlyphs {
+		if failed > 0 {
+			marker = ui.NerdCross
+		} else {
+			marker = ui.NerdMark
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("  ")
+	b.WriteString(markerStyle.Render(marker))
+	b.WriteString(" ")
+	if allRead {
+		noun := "files"
+		if len(records) == 1 {
+			noun = "file"
+		}
+		b.WriteString(i.Body.Render(fmt.Sprintf("Read %d %s", len(records), noun)))
+	} else {
+		b.WriteString(i.Body.Render(fmt.Sprintf("%d tools", len(records))))
+		if failed > 0 {
+			b.WriteString(i.Muted.Render(" ("))
+			if succeeded > 0 {
+				b.WriteString(i.Muted.Render(fmt.Sprintf("%d ok, ", succeeded)))
+			}
+			b.WriteString(i.Danger.Render(fmt.Sprintf("%d failed", failed)))
+			b.WriteString(i.Muted.Render(")"))
+		}
+	}
+	if last != "" {
+		b.WriteString(i.Subtle.Render(" · "))
+		b.WriteString(i.Muted.Render(last))
+	}
+	return m.clampActivityLine(b.String())
 }
 
 func (m *Mods) renderActivity(records []activityRecord) string {
-	width := max(1, m.toolResultStatusWidth())
 	var lines []string
 	for i := 0; i < len(records); {
 		item := records[i]
@@ -147,12 +224,11 @@ func (m *Mods) renderActivity(records []activityRecord) string {
 			}
 		}
 		if end-i > 1 {
-			line := collapsedActivitySummary(records[i:end])
-			lines = append(lines, m.toolResultDisplayLine(ansi.Truncate(line, width, "…")))
+			lines = append(lines, m.renderCollapsedActivity(records[i:end]))
 		} else {
-			lines = append(lines, m.toolResultDisplayLine(ansi.Truncate(item.status, width, "…")))
+			lines = append(lines, m.toolResultDisplayLine(item.status))
 			if item.failure != "" {
-				lines = append(lines, m.toolResultDisplayLine(ansi.Truncate(item.failure, width, "…")))
+				lines = append(lines, m.toolResultFailureLine(item.failure))
 			}
 		}
 		i = end
@@ -164,28 +240,33 @@ func (m *Mods) activityHelp() string {
 	if m.Config == nil || m.Config.Raw || m.Config.Minimal || m.Config.HideToolStatus || !IsOutputTTY() {
 		return ""
 	}
-	var keys []string
+	i := m.Styles.Interaction
+	hint := func(key, label string) string {
+		return i.Muted.Render(key) + " " + i.Subtle.Render(label)
+	}
+	var parts []string
 	if m.hasFoldableActivity() {
 		label := "expand"
 		if m.activityExpanded {
 			label = "collapse"
 		}
-		keys = append(keys, "Ctrl+O "+label)
+		parts = append(parts, hint("Ctrl+O", label))
 	}
 	if m.todoPanelVisible() {
 		if m.planExpanded {
-			keys = append(keys, "↑↓ plan · Ctrl+P collapse")
+			parts = append(parts, hint("↑↓", "plan"), hint("Ctrl+P", "collapse"))
 		} else {
-			keys = append(keys, "Ctrl+P plan")
+			parts = append(parts, hint("Ctrl+P", "plan"))
 		}
 	}
-	if len(keys) == 0 || m.height < 12 {
+	if len(parts) == 0 || m.height < 12 {
 		return ""
 	}
-	// Align with the phase label after the one-cell spinner and its space.
-	const indent = "  "
+	// Align with the text column (two-space margin + one-cell icon + space).
+	const indent = "    "
 	if m.width <= len(indent) {
 		return ""
 	}
-	return indent + m.Styles.Comment.Faint(true).Render(ansi.Truncate(strings.Join(keys, " · "), m.width-len(indent), "…"))
+	line := indent + strings.Join(parts, i.Subtle.Render(" · "))
+	return ansi.Truncate(line, m.width, "…")
 }

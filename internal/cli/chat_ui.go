@@ -66,7 +66,7 @@ func renderChatBanner(width int) string {
 	meta := strings.Trim(strings.TrimSpace(config.API)+" / "+strings.TrimSpace(config.Model), " /")
 	if role := strings.TrimSpace(config.Role); role != "" && role != "default" {
 		if meta != "" {
-			meta += "  ·  "
+			meta += " · "
 		}
 		meta += role
 	}
@@ -145,7 +145,8 @@ func renderChatSaved(id string) {
 	if config.NerdFontGlyphs {
 		marker = ui.NerdMark
 	}
-	_, _ = lipgloss.Fprintln(chatOutput, styles.interaction.Meta.Render(marker+" Saved")+"  · "+styles.interaction.Meta.Render(id[:ShortIDLength]))
+	i := styles.interaction
+	_, _ = lipgloss.Fprintln(chatOutput, "  "+i.Success.Render(marker)+" "+i.Muted.Render("Saved")+i.Subtle.Render(" · "+id[:ShortIDLength]))
 }
 
 type chatPromptModel struct {
@@ -421,13 +422,13 @@ func (m chatPromptModel) View() tea.View {
 	styles := makeChatStylesForInteraction(ui.MakeInteractionStyles(config.Theme, m.isDark, m.backgroundKnown))
 	body := m.textarea.View()
 	for _, a := range m.media {
-		body += "\n[" + a.Source + "]"
+		body += "\n" + styles.interaction.Info.Render("◆") + " " + styles.interaction.Muted.Render(a.Source)
 	}
 	if m.pasting {
-		body += "\nReading clipboard…"
+		body += "\n" + styles.interaction.Muted.Render("Reading clipboard…")
 	}
 	if m.pasteError != "" {
-		body += "\n" + m.pasteError
+		body += "\n" + styles.interaction.Danger.Render(m.pasteError)
 	}
 	actions := chatPromptActions(len(m.media) > 0)
 	panel := ui.RenderInteractionPanelView(styles.interaction, m.width, ui.InteractionPanel{

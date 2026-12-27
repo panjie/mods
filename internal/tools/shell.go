@@ -32,6 +32,7 @@ const (
 // ShellProgress describes a still-running shell command for UI status updates.
 type ShellProgress struct {
 	Tool       string
+	Purpose    string
 	Command    string
 	Elapsed    time.Duration
 	LastOutput string
@@ -95,6 +96,7 @@ func RegisterShell(registry *Registry, cfg ShellConfig) error {
 		Call: func(ctx context.Context, data json.RawMessage) (string, error) {
 			var args struct {
 				Elevated  bool              `json:"elevated"`
+				Purpose   string            `json:"purpose"`
 				Command   string            `json:"command"`
 				Cwd       string            `json:"cwd"`
 				SecretEnv map[string]string `json:"secret_env"`
@@ -116,7 +118,7 @@ func RegisterShell(registry *Registry, cfg ShellConfig) error {
 			if err != nil {
 				return "", err
 			}
-			return runShellCommand(ctx, callCfg, cwd, "shell_run", args.Command, args.SecretEnv, cfg.SudoPrompt, shellCommand)
+			return runShellCommand(ctx, callCfg, cwd, "shell_run", args.Purpose, args.Command, args.SecretEnv, cfg.SudoPrompt, shellCommand)
 		},
 	})
 }
@@ -148,6 +150,7 @@ func RegisterPowerShell(registry *Registry, cfg ShellConfig) error {
 		Call: func(ctx context.Context, data json.RawMessage) (string, error) {
 			var args struct {
 				Elevated  bool              `json:"elevated"`
+				Purpose   string            `json:"purpose"`
 				Command   string            `json:"command"`
 				Cwd       string            `json:"cwd"`
 				SecretEnv map[string]string `json:"secret_env"`
@@ -169,7 +172,7 @@ func RegisterPowerShell(registry *Registry, cfg ShellConfig) error {
 			if err != nil {
 				return "", err
 			}
-			return runShellCommand(ctx, callCfg, cwd, "powershell_run", args.Command, args.SecretEnv, nil, powerShellCommand)
+			return runShellCommand(ctx, callCfg, cwd, "powershell_run", args.Purpose, args.Command, args.SecretEnv, nil, powerShellCommand)
 		},
 	})
 }
@@ -191,6 +194,7 @@ type ShellRunner struct {
 	Elevated         bool
 	Root             string
 	Tool             string
+	Purpose          string
 	Timeout          time.Duration
 	BuildCommand     func(context.Context, string) *exec.Cmd
 	Env              map[string]string
@@ -259,13 +263,14 @@ func (r ShellRunner) reportProgress(ctx context.Context, command string, elapsed
 	}
 	r.Progress(ctx, ShellProgress{
 		Tool:       r.Tool,
+		Purpose:    r.Purpose,
 		Command:    command,
 		Elapsed:    elapsed,
 		LastOutput: out.LastLine(),
 	})
 }
 
-func runShellCommand(ctx context.Context, cfg ShellConfig, root, toolName, command string, env map[string]string, sudoPrompt SecretPromptHandler, buildCmd func(context.Context, string) *exec.Cmd) (string, error) {
+func runShellCommand(ctx context.Context, cfg ShellConfig, root, toolName, purpose, command string, env map[string]string, sudoPrompt SecretPromptHandler, buildCmd func(context.Context, string) *exec.Cmd) (string, error) {
 	prepared, cleanup, err := prepareSudoCommand(ctx, command, sudoPrompt)
 	if err != nil {
 		return "", err
@@ -281,6 +286,7 @@ func runShellCommand(ctx context.Context, cfg ShellConfig, root, toolName, comma
 		Elevated:     cfg.Elevated,
 		Root:         root,
 		Tool:         toolName,
+		Purpose:      purpose,
 		Timeout:      cfg.Timeout,
 		BuildCommand: buildCmd,
 		Env:          env,

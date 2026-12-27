@@ -48,3 +48,10 @@ func TestActivityIndicatorAdvancesWithoutGrowing(t *testing.T) {
 	_, cmd := a.Update(struct{}{})
 	require.Nil(t, cmd, "unrelated events must not start another tick chain")
 }
+
+func TestFormatElapsed(t *testing.T) {
+	require.Empty(t, FormatElapsed(500*time.Millisecond))
+	require.Equal(t, "1s", FormatElapsed(time.Second))
+	require.Equal(t, "42s", FormatElapsed(42*time.Second))
+	require.Equal(t, "1m05s", FormatElapsed(65*time.Second))
+}

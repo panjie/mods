@@ -65,7 +65,7 @@ func TestTodoWriteUpdatesPanelWithoutAppendingOutput(t *testing.T) {
 	require.Empty(t, m.displayBlocks)
 	view := ansi.Strip(m.View().Content)
 	require.Contains(t, view, "Plan")
-	require.Contains(t, view, "[~] analyze init.el")
+	require.Contains(t, view, "2. ▸ analyze init.el")
 	require.NotContains(t, m.glamOutput, "Plan")
 	require.Equal(t, 1, strings.Count(view, "Plan"))
 	require.Nil(t, m.toolResultOutputCmd("todo_write", completedTodoArgs(), nil))
@@ -98,14 +98,14 @@ func TestTodoDockLayoutAndResize(t *testing.T) {
 	view = ansi.Strip(m.View().Content)
 	require.True(t, m.todoPanelVisible())
 	require.Equal(t, 80, m.glamViewport.Width())
-	require.Contains(t, view, "[~] analyze init.el")
+	require.Contains(t, view, "2. ▸ analyze init.el")
 	_, _ = m.Update(tea.WindowSizeMsg{Width: 32, Height: 8})
 	view = ansi.Strip(m.View().Content)
 	require.False(t, m.todoPanelVisible())
-	require.Contains(t, view, "▸ analyze init.el")
-	require.NotContains(t, view, "[~]")
+	require.Contains(t, view, "▸ Plan 1/3 · analyze init.el")
+	require.NotContains(t, view, "2. ▸")
 	_, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
-	require.Contains(t, ansi.Strip(m.View().Content), "[~] analyze init.el")
+	require.Contains(t, ansi.Strip(m.View().Content), "2. ▸ analyze init.el")
 }
 
 func TestTodoWriteNonTTYWritesStderrSummary(t *testing.T) {
@@ -114,7 +114,7 @@ func TestTodoWriteNonTTYWritesStderrSummary(t *testing.T) {
 	stderr := captureStderr(t, func() {
 		require.Nil(t, m.toolResultOutputCmd("todo_write", todoWriteArgs(), nil))
 	})
-	require.Contains(t, stderr, "✓ plan  3 items · 1 completed, 1 in progress")
+	require.Contains(t, stderr, "✓ plan 3 items · 1 completed, 1 in progress")
 	require.Empty(t, m.Output)
 	require.Nil(t, m.displayBlocks)
 }
@@ -207,12 +207,10 @@ func TestTodoFooterLineInFooter(t *testing.T) {
 		m.setActiveOperation("Shell: go test ./...")
 		footer := m.footerView()
 		stripped := ansi.Strip(footer)
-		require.Contains(t, stripped, "Plan")
-		require.Contains(t, stripped, "▸ analyze init.el")
-		require.Contains(t, stripped, "Running")
+		require.Contains(t, stripped, "▸ Plan 1/3 · analyze init.el")
 		require.Contains(t, stripped, "Shell: go test ./...")
 		planIdx := strings.Index(stripped, "Plan")
-		opIdx := strings.Index(stripped, "Running")
+		opIdx := strings.Index(stripped, "Shell: go test ./...")
 		require.Less(t, planIdx, opIdx, "plan line must render above the operation line")
 	})
 
@@ -349,7 +347,7 @@ func TestTodoDockAboveStatus(t *testing.T) {
 	require.Greater(t, planRow, 1)
 	require.Empty(t, strings.TrimSpace(strings.Split(view, "\n")[planRow-1]))
 	require.Less(t, strings.Index(view, "Answer text"), strings.Index(view, "Plan"))
-	require.Less(t, strings.Index(view, "apply lazy-loading"), strings.Index(view, "Running"))
+	require.Less(t, strings.Index(view, "apply lazy-loading"), strings.Index(view, "Shell: go test ./..."))
 	require.Less(t, lipgloss.Height(view), m.height)
 }
 

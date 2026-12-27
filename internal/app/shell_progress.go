@@ -9,26 +9,36 @@ import (
 )
 
 func (m *Mods) handleShellProgress(_ context.Context, progress toolregistry.ShellProgress) {
+	purpose := m.redactActivityText(progress.Purpose)
 	command := m.redactActivityText(progress.Command)
 	lastOutput := m.redactActivityText(progress.LastOutput)
 	if m.secrets != nil {
+		purpose = m.secrets.Redact(purpose)
 		command = m.secrets.Redact(command)
 		lastOutput = m.secrets.Redact(lastOutput)
 	}
-	m.sendToolOperationStatus(shellProgressStatus(progress.Tool, command, lastOutput, m.width))
+	m.sendToolOperationStatus(shellProgressStatusWithPurpose(progress.Tool, purpose, command, lastOutput, m.width))
 }
 
 func shellProgressStatus(tool, command string, lastOutput string, width int) string {
+	return shellProgressStatusWithPurpose(tool, "", command, lastOutput, width)
+}
+
+func shellProgressStatusWithPurpose(tool, purpose, command, lastOutput string, width int) string {
 	prefix := shellStatusPrefix(tool)
 	if prefix == "" {
-		prefix = "Shell"
+		prefix = "shell"
 	}
 	status := prefix
-	if command := ShellCommandPreview(redactRemoteURLsForDisplay(command)); command != "" {
-		status += "  " + command
+	summary := OneLinePreview(redactRemoteURLsForDisplay(purpose))
+	if summary == "" {
+		summary = ShellCommandPreview(redactRemoteURLsForDisplay(command))
+	}
+	if summary != "" {
+		status += " " + summary
 	}
 	if output := shellProgressOutputPreview(lastOutput); output != "" {
-		status += "  · last: " + output
+		status += " · " + output
 	}
 	return TruncateOperationStatus(status, width)
 }

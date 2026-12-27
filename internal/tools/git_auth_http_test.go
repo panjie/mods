@@ -91,7 +91,7 @@ func TestGitAuthHTTPSCommands(t *testing.T) {
 		require.NoError(t, os.WriteFile(script, []byte("git ls-remote '"+url+"'\n"), 0o600))
 		command = "sh '" + strings.ReplaceAll(script, "'", "'\\''") + "'"
 	}
-	out, err := runShellCommand(context.Background(), ShellConfig{Root: root, Timeout: 15 * time.Second, GitAuth: handler}, root, tool, command, nil, nil, build)
+	out, err := runShellCommand(context.Background(), ShellConfig{Root: root, Timeout: 15 * time.Second, GitAuth: handler}, root, tool, "", command, nil, nil, build)
 	require.NoError(t, err, out)
 	require.Contains(t, out, head)
 }

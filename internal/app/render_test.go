@@ -434,12 +434,13 @@ func TestOperationStatusLineShowsRunningShellBadge(t *testing.T) {
 		showOperationStatus: true,
 		reviewer:            &toolReviewer{},
 	}
-	m.setActiveOperation("Shell - go test ./... - last: ok")
+	m.setActiveOperation("powershell 测试 GitHub IP · Downloading 42%")
 
 	got := m.operationStatusLine()
 
-	require.Equal(t, "Running Shell - go test ./... - last: ok", strings.Join(strings.Fields(ansi.Strip(got)), " "))
+	require.Equal(t, "powershell 测试 GitHub IP · Downloading 42%", ansi.Strip(got))
 	require.Contains(t, got, "\x1b[")
+	require.NotContains(t, ansi.Strip(got), "Running ")
 }
 
 func TestOperationStatusLineStylesShellCompletion(t *testing.T) {
@@ -448,10 +449,10 @@ func TestOperationStatusLineStylesShellCompletion(t *testing.T) {
 		Styles: makeStyles(true),
 		width:  80,
 	}
-	m.setActiveOperation("✗ Shell - npm test (exit 1)")
+	m.setActiveOperation("✗ powershell npm test · exit 1")
 
 	got := m.operationStatusLine()
-	require.Equal(t, "Failed Shell - npm test (exit 1)", strings.Join(strings.Fields(ansi.Strip(got)), " "))
+	require.Equal(t, "✗ powershell npm test · exit 1", ansi.Strip(got))
 	require.Contains(t, got, "\x1b[")
 }
 
@@ -462,16 +463,16 @@ func TestToolResultDisplayLineUsesSharedThemeStyles(t *testing.T) {
 			styles := ui.MakeStylesWithTheme(theme, true)
 			m := &Mods{Styles: styles}
 
-			success := m.toolResultDisplayLine("✓ read  mods.go")
+			success := m.toolResultDisplayLine("✓ read mods.go")
 			require.Equal(t,
-				styles.Comment.Render("  │ ")+styles.Interaction.Success.Render("✓")+styles.Comment.Render(" read  mods.go"),
+				"  "+styles.Interaction.Success.Render("✓")+" "+styles.Interaction.Body.Render("read")+" "+styles.Interaction.Muted.Render("mods.go"),
 				success,
 			)
-			require.Equal(t, "  │ ✓ read  mods.go", ansi.Strip(success))
+			require.Equal(t, "  ✓ read mods.go", ansi.Strip(success))
 
-			failure := m.toolResultDisplayLine("✗ fs_delete_file: path=mods.go · failed")
+			failure := m.toolResultDisplayLine("✗ delete mods.go · failed")
 			require.Equal(t,
-				styles.Comment.Render("  │ ")+styles.Interaction.Danger.Render("✗")+styles.Comment.Render(" fs_delete_file: path=mods.go · failed"),
+				"  "+styles.Interaction.Danger.Render("✗")+" "+styles.Interaction.Body.Render("delete")+" "+styles.Interaction.Muted.Render("mods.go")+styles.Interaction.Subtle.Render(" · ")+styles.Interaction.Danger.Render("failed"),
 				failure,
 			)
 			themedSuccess = append(themedSuccess, success)
@@ -486,16 +487,16 @@ func TestToolResultDisplayLineNerdGlyphs(t *testing.T) {
 	cfg.NerdFontGlyphs = true
 	m := &Mods{Styles: styles, Config: cfg}
 
-	success := m.toolResultDisplayLine("✓ read  mods.go")
+	success := m.toolResultDisplayLine("✓ read mods.go")
 	require.Equal(t,
-		styles.Comment.Render("  │ ")+styles.Interaction.Success.Render(ui.NerdMark)+styles.Comment.Render(" read  mods.go"),
+		"  "+styles.Interaction.Success.Render(ui.NerdMark)+" "+styles.Interaction.Body.Render("read")+" "+styles.Interaction.Muted.Render("mods.go"),
 		success,
 	)
-	require.Equal(t, "  │ "+ui.NerdMark+" read  mods.go", ansi.Strip(success))
+	require.Equal(t, "  "+ui.NerdMark+" read mods.go", ansi.Strip(success))
 
-	failure := m.toolResultDisplayLine("✗ fs_delete_file: path=mods.go · failed")
+	failure := m.toolResultDisplayLine("✗ delete mods.go · failed")
 	require.Equal(t,
-		styles.Comment.Render("  │ ")+styles.Interaction.Danger.Render(ui.NerdCross)+styles.Comment.Render(" fs_delete_file: path=mods.go · failed"),
+		"  "+styles.Interaction.Danger.Render(ui.NerdCross)+" "+styles.Interaction.Body.Render("delete")+" "+styles.Interaction.Muted.Render("mods.go")+styles.Interaction.Subtle.Render(" · ")+styles.Interaction.Danger.Render("failed"),
 		failure,
 	)
 }
@@ -530,10 +531,9 @@ func TestToolResultTTYAppendsInlineDisplayBlockWithoutMutatingResponse(t *testin
 	status := ToolResultStatus("shell_run", data, nil, m.toolResultStatusWidth())
 	activityLine := m.toolResultDisplayLine(status)
 	require.Equal(t, activityLine, m.displayBlocks["MODS_DISPLAY_BLOCK_1"])
-	require.Contains(t, ansi.Strip(activityLine), "  │ ✓ shell  ")
-	require.Contains(t, ansi.Strip(activityLine), "  · exit 0")
+	require.Contains(t, ansi.Strip(activityLine), "  ✓ shell ")
+	require.Contains(t, ansi.Strip(activityLine), " · exit 0")
 	require.LessOrEqual(t, lipgloss.Width(activityLine), 52)
-	require.Contains(t, activityLine, m.Styles.Comment.Render("  │ "))
 	require.Contains(t, activityLine, m.Styles.Interaction.Success.Render("✓"))
 }
 
@@ -584,7 +584,7 @@ func TestToolResultInlineBetweenTextRounds(t *testing.T) {
 	// same thing View does on its next pass).
 	m.flushRender()
 	plain := ansi.Strip(m.glamOutput)
-	railIdx := strings.Index(plain, "  │ ✓ read  mods.go")
+	railIdx := strings.Index(plain, "  ✓ read mods.go")
 	introIdx = strings.Index(plain, "intro text")
 	closingIdx = strings.Index(plain, "closing text")
 	require.GreaterOrEqual(t, railIdx, 0)
@@ -749,7 +749,7 @@ func TestToolResultKeepsJSONStdoutValid(t *testing.T) {
 	stdout := captureStdout(t, func() { _ = m.View() })
 
 	require.JSONEq(t, `{"ok":true}`, stdout)
-	require.Contains(t, stderr, "✓ read  mods.go")
+	require.Contains(t, stderr, "✓ read mods.go")
 	require.Equal(t, `{"ok":true}`, m.Output)
 	require.Empty(t, m.RenderedOutput())
 }
@@ -857,3 +857,49 @@ func TestMarkdownWrappingIsOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeUIGridAlignmentAndDuplicateSuppression(t *testing.T) {
+	oldTTY := IsOutputTTY
+	IsOutputTTY = func() bool { return true }
+	t.Cleanup(func() { IsOutputTTY = oldTTY })
+	oldErrTTY := IsErrorTTY
+	IsErrorTTY = func() bool { return true }
+	t.Cleanup(func() { IsErrorTTY = oldErrTTY })
+
+	m := newTodoTestMods(t)
+	m.Config.InteractiveTTYAvailable = true
+	m.showOperationStatus = true
+	m.anim = NewAnim(m.Styles)
+	m.width, m.height = 80, 24
+
+	// Record two tool calls (one failed) so the inline activity block collapses.
+	m.toolResultOutputCmd("powershell_run", []byte(`{"purpose":"检查 DNS 解析","command":"nslookup github.com"}`), nil, "ok")
+	m.toolResultOutputCmd("powershell_run", []byte(`{"purpose":"验证 GitHub 最终连通性","command":"curl https://github.com"}`), errTestSentinel, "timeout")
+
+	// Live running operation with a purpose should align on column 2 (icon) / column 4 (text).
+	m.setActiveOperation("powershell 测试 GitHub 候选 IP 延迟")
+	footer := ansi.Strip(m.statusFooterView())
+	lines := strings.Split(footer, "\n")
+	require.Len(t, lines, 2)
+	require.True(t, strings.HasPrefix(lines[0], "  ⠋ powershell 测试 GitHub 候选 IP 延迟"), "got %q", lines[0])
+	require.True(t, strings.HasPrefix(lines[1], "    Ctrl+O expand"), "got %q", lines[1])
+
+	// Inline activity block also aligns on column 2 (icon) / column 4 (text).
+	marker, ok := m.trailingToolResultBlockMarker()
+	require.True(t, ok)
+	activity := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
+	require.True(t, strings.HasPrefix(activity, "  ✗ 2 tools (1 ok, 1 failed) · powershell 验证 GitHub 最终连通性"), "got %q", activity)
+
+	// Once a tool finishes and its inline block is already shown above, a trailing
+	// completion status in activeOperation must not duplicate the line in the footer.
+	m.setActiveOperation("✓ powershell 验证 GitHub 最终连通性 · exit 0")
+	waitingFooter := ansi.Strip(m.statusFooterView())
+	require.Contains(t, waitingFooter, "  ⠋ Connecting")
+	require.NotContains(t, waitingFooter, "验证 GitHub 最终连通性")
+}
+
+var errTestSentinel = &testSentinelErr{}
+
+type testSentinelErr struct{}
+
+func (*testSentinelErr) Error() string { return "timeout" }

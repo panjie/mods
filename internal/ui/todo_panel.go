@@ -20,7 +20,13 @@ func RenderTodoDock(styles InteractionStyles, width, height int, items []TodoIte
 		return ""
 	}
 	innerWidth := InteractionPanelInnerWidth(styles, width)
+	completed, _ := todoCounts(items)
 	rows := height - styles.Panel.GetVerticalFrameSize() - 1
+	var progress InteractionProgress
+	if completed > 0 && (len(items) < rows || rows >= 6) {
+		progress = InteractionProgress{Current: completed, Total: len(items)}
+		rows--
+	}
 	start, end := 0, len(items)
 	if len(items) > rows {
 		visible := max(1, rows-2)
@@ -42,7 +48,7 @@ func RenderTodoDock(styles InteractionStyles, width, height int, items []TodoIte
 	}
 	body := make([]string, 0, rows)
 	if start > 0 {
-		body = append(body, styles.Muted.Render(fmt.Sprintf("↑ %d earlier steps", start)))
+		body = append(body, styles.Subtle.Render(fmt.Sprintf("↑ %d earlier steps", start)))
 	}
 	for i := start; i < end; i++ {
 		item := items[i]
@@ -50,15 +56,17 @@ func RenderTodoDock(styles InteractionStyles, width, height int, items []TodoIte
 		body = append(body, ansi.Truncate(todoItemLine(styles, i+1, item), innerWidth, "…"))
 	}
 	if end < len(items) {
-		body = append(body, styles.Muted.Render(fmt.Sprintf("↓ %d more steps", len(items)-end)))
+		body = append(body, styles.Subtle.Render(fmt.Sprintf("↓ %d more steps", len(items)-end)))
 	}
 	if len(body) > rows {
 		body = body[:rows]
 	}
-	completed, _ := todoCounts(items)
 	return RenderInteractionPanel(styles, width, InteractionPanel{
-		Title: "Plan", Meta: fmt.Sprintf("%d/%d completed", completed, len(items)),
-		Tone: InteractionToneInfo, Body: body,
+		Title:    "Plan",
+		Meta:     fmt.Sprintf("%d/%d", completed, len(items)),
+		Tone:     InteractionToneInfo,
+		Progress: progress,
+		Body:     body,
 	})
 }
 
@@ -116,50 +124,64 @@ func todoCounts(items []TodoItem) (completed, inProgress int) {
 	return completed, inProgress
 }
 
-// TodoFooterLine renders the persistent one-line plan progress for the
-// footer: "PLAN 1/3 · ▸ current step" while work is in progress, the first
-// pending step when nothing is in progress, and "PLAN 3/3 done" once every
-// step is completed.
+// TodoFooterLine renders the persistent one-line plan progress aligned to the
+// unified two-space runtime margin:
+//   - "  ▸ Plan 1/3 · current step" while work is in progress
+//   - "  ○ Plan 1/3 · next step" when steps are pending
+//   - "  ✓ Plan 3/3 done" once every step is completed
 func TodoFooterLine(styles Styles, items []TodoItem, width int) string {
 	if len(items) == 0 {
 		return ""
 	}
+	i := styles.Interaction
 	completed, _ := todoCounts(items)
 	progress := fmt.Sprintf("%d/%d", completed, len(items))
-	text := ""
-	for i := range items {
-		if items[i].Status == "in_progress" {
-			text = progress + " · ▸ " + items[i].Content
+
+	icon := i.Success.Render("✓")
+	step := ""
+	allDone := true
+	for idx := range items {
+		if items[idx].Status == "in_progress" {
+			icon = i.Info.Bold(true).Render("▸")
+			step = OneLinePreview(items[idx].Content)
+			allDone = false
 			break
 		}
 	}
-	if text == "" && completed < len(items) {
-		for i := range items {
-			if items[i].Status == "pending" {
-				text = progress + " · " + items[i].Content
+	if allDone && completed < len(items) {
+		allDone = false
+		icon = i.Subtle.Render("○")
+		for idx := range items {
+			if items[idx].Status == "pending" {
+				step = OneLinePreview(items[idx].Content)
 				break
 			}
 		}
 	}
-	if text == "" {
-		text = progress + " done"
+
+	var line string
+	if allDone {
+		line = "  " + icon + " " + i.Muted.Render("Plan") + " " + i.Subtle.Render(progress+" done")
+	} else {
+		line = "  " + icon + " " + i.Title.Render("Plan") + " " + i.Muted.Render(progress)
+		if step != "" {
+			line += i.Subtle.Render(" · ") + i.Body.Render(step)
+		}
 	}
-	badge := styles.Interaction.Info.Render(fmt.Sprintf("%-4s", "Plan"))
-	textWidth := width - 5
-	if textWidth <= 0 || textWidth > 120 {
-		textWidth = 120
+	if width > 0 {
+		line = ansi.Truncate(line, width, "…")
 	}
-	return badge + styles.Comment.Render(" "+TruncateOperationStatus(text, textWidth))
+	return line
 }
 
 func todoItemLine(styles InteractionStyles, index int, item TodoItem) string {
-	number := styles.Muted.Render(fmt.Sprintf("%d.", index))
+	num := fmt.Sprintf("%d.", index)
 	switch item.Status {
 	case "completed":
-		return number + " " + styles.Success.Render("[✓]") + " " + styles.Muted.Render(item.Content)
+		return styles.Subtle.Render(num) + " " + styles.Success.Render("✓") + " " + styles.Subtle.Render(item.Content)
 	case "in_progress":
-		return number + " " + styles.Warning.Render("[~]") + " " + styles.Body.Render(item.Content)
+		return styles.Info.Render(num) + " " + styles.Info.Bold(true).Render("▸") + " " + styles.Title.Render(item.Content)
 	default:
-		return number + " " + styles.Muted.Render("[ ]") + " " + styles.Body.Render(item.Content)
+		return styles.Subtle.Render(num) + " " + styles.Subtle.Render("○") + " " + styles.Body.Render(item.Content)
 	}
 }

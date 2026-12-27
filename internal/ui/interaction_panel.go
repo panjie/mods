@@ -230,12 +230,12 @@ func renderInteractionRowWidth(styles InteractionStyles, width int, row Interact
 func packInteractionActions(styles InteractionStyles, width int, actions []InteractionAction) []string {
 	var lines []string
 	current := ""
-	const separator = "  · "
+	const separator = "  ·  "
 	for _, action := range actions {
 		part := renderInteractionAction(styles, action)
 		candidate := part
 		if current != "" {
-			candidate = current + styles.Muted.Render(separator) + part
+			candidate = current + styles.Subtle.Render(separator) + part
 		}
 		if current != "" && lipgloss.Width(candidate) > width {
 			lines = append(lines, current)
@@ -252,13 +252,13 @@ func packInteractionActions(styles InteractionStyles, width int, actions []Inter
 
 func renderInteractionAction(styles InteractionStyles, action InteractionAction) string {
 	if action.Selected {
-		return styles.Cursor.Render("❯") + " " + styles.Selected.Padding(0).Render(strings.TrimSpace(action.Key+" "+action.Label))
+		return styles.Cursor.Render("❯") + " " + styles.Selected.Render(strings.TrimSpace(action.Key+" "+action.Label))
 	}
 	key := styles.Key.Render(action.Key)
 	if action.Label == "" {
 		return key
 	}
-	return key + styles.Action.Render(action.Label)
+	return key + " " + styles.Action.Render(action.Label)
 }
 
 // RenderStackedInteractionAction renders one stacked choice at the given width,

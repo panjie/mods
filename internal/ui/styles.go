@@ -40,13 +40,15 @@ type InteractionPalette struct {
 }
 
 type InteractionStyles struct {
-	Palette  InteractionPalette
-	Panel    lipgloss.Style
-	Title    lipgloss.Style
-	Meta     lipgloss.Style
-	Body     lipgloss.Style
-	Label    lipgloss.Style
-	Muted    lipgloss.Style
+	Palette InteractionPalette
+	Panel   lipgloss.Style
+	Title   lipgloss.Style
+	Meta    lipgloss.Style
+	Body    lipgloss.Style
+	Label   lipgloss.Style
+	Muted   lipgloss.Style
+	// Subtle renders quiet punctuation, separators, and secondary metadata.
+	Subtle   lipgloss.Style
 	Input    lipgloss.Style
 	Key      lipgloss.Style
 	Action   lipgloss.Style
@@ -161,13 +163,14 @@ func makeInteractionStyles(p InteractionPalette) InteractionStyles {
 		Body:         lipgloss.NewStyle(),
 		Label:        lipgloss.NewStyle().Foreground(p.Muted),
 		Muted:        lipgloss.NewStyle().Foreground(p.Muted),
+		Subtle:       lipgloss.NewStyle().Foreground(p.Muted).Faint(true),
 		Input:        lipgloss.NewStyle().Padding(0, 1),
-		Key:          lipgloss.NewStyle().Bold(true).Padding(0, 1),
+		Key:          lipgloss.NewStyle().Bold(true),
 		Action:       lipgloss.NewStyle().Foreground(p.Muted),
 		Selected:     lipgloss.NewStyle().Foreground(contrastForeground(p.Accent)).Background(p.Accent).Bold(true).Padding(0, 1),
 		Cursor:       lipgloss.NewStyle().Foreground(p.Accent).Bold(true),
 		Section:      lipgloss.NewStyle().Foreground(p.Muted).Bold(true),
-		Rule:         lipgloss.NewStyle().Foreground(p.Muted),
+		Rule:         lipgloss.NewStyle().Foreground(p.Muted).Faint(true),
 		Code:         lipgloss.NewStyle().Foreground(p.Text),
 		Option:       lipgloss.NewStyle().Foreground(p.Text),
 		OptionActive: lipgloss.NewStyle().Foreground(p.Accent).Bold(true),

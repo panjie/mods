@@ -28,8 +28,8 @@ func TestActivityCollapseExpandAndRetryPreserveRawOutput(t *testing.T) {
 	m.toolResultOutputCmd("fs_read_file", []byte(`{"path":"a.go"}`), nil, "first file")
 	m.toolResultOutputCmd("fs_read_file", []byte(`{"path":"b.go"}`), nil, "second secret-token\x1b[2J\a")
 	collapsed := ansi.Strip(m.glamOutput)
-	require.Contains(t, collapsed, "2 succeeded")
-	require.Contains(t, collapsed, "0 failed")
+	require.Contains(t, collapsed, "Read 2 files")
+	require.NotContains(t, collapsed, "0 failed")
 	require.NotContains(t, collapsed, "first file")
 	require.Equal(t, raw, m.Output)
 	m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
@@ -49,7 +49,8 @@ func TestActivityCollapseExpandAndRetryPreserveRawOutput(t *testing.T) {
 	require.NotContains(t, folded, "diagnostic output", "failed results stay collapsed")
 	require.NotContains(t, folded, "Arguments:")
 	require.Contains(t, folded, "✗")
-	require.Contains(t, folded, "2 succeeded")
+	require.Contains(t, folded, "3 tools")
+	require.Contains(t, folded, "2 ok")
 	require.Contains(t, folded, "1 failed", "collapsed failures still report the count")
 	require.Contains(t, folded, "test failed", "the one-line status keeps the short failure reason")
 	m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
@@ -75,18 +76,25 @@ func TestActivityCollapseExpandAndRetryPreserveRawOutput(t *testing.T) {
 
 func TestCollapsedActivitySummaryReportsSuccessAndFailureCounts(t *testing.T) {
 	require.Equal(t,
-		"✗ ×3  2 succeeded · 1 failed  ·  read  c.go",
+		"✗ 3 tools (2 ok, 1 failed) · read c.go",
 		collapsedActivitySummary([]activityRecord{
-			{status: "✓ shell  make  · exit 0"},
-			{status: "✗ shell  make test  · exit 1", failure: "exit 1"},
-			{status: "✓ read  c.go", read: true},
+			{status: "✓ shell make · exit 0"},
+			{status: "✗ shell make test · exit 1", failure: "exit 1"},
+			{status: "✓ read c.go", read: true},
 		}),
 	)
 	require.Equal(t,
-		"✓ Read files · 2 succeeded · 0 failed",
+		"✓ Read 2 files · b.go",
 		collapsedActivitySummary([]activityRecord{
-			{status: "✓ read  a.go", read: true},
-			{status: "✓ read  b.go", read: true},
+			{status: "✓ read a.go", read: true},
+			{status: "✓ read b.go", read: true},
+		}),
+	)
+	require.Equal(t,
+		"✓ 2 tools · shell make",
+		collapsedActivitySummary([]activityRecord{
+			{status: "✓ read a.go", read: true},
+			{status: "✓ shell make · exit 0"},
 		}),
 	)
 }
@@ -108,10 +116,9 @@ func TestCollapsedActivityFoldsSuccessfulCommandRunsToOneLine(t *testing.T) {
 
 	collapsed := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	lines := strings.Split(collapsed, "\n")
-	require.Len(t, lines, 1, "a successful run folds to one rail line")
-	require.Contains(t, lines[0], "×4", "the run size heads the folded line")
-	require.Contains(t, lines[0], "4 succeeded")
-	require.Contains(t, lines[0], "0 failed")
+	require.Len(t, lines, 1, "a successful run folds to one aligned line")
+	require.Contains(t, lines[0], "4 tools", "the run size heads the folded line")
+	require.NotContains(t, lines[0], "0 failed", "successful runs omit zero failure noise")
 	require.Contains(t, lines[0], "search web", "the newest status stays visible")
 	require.NotContains(t, collapsed, "docker ps")
 	require.NotContains(t, collapsed, "container ids")
@@ -121,7 +128,7 @@ func TestCollapsedActivityFoldsSuccessfulCommandRunsToOneLine(t *testing.T) {
 	m.width = 40
 	narrow := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	require.Len(t, strings.Split(narrow, "\n"), 1)
-	require.Contains(t, strings.Split(narrow, "\n")[0], "×4")
+	require.Contains(t, strings.Split(narrow, "\n")[0], "4 tools")
 	for _, line := range strings.Split(narrow, "\n") {
 		require.LessOrEqual(t, lipgloss.Width(line), 40)
 	}
@@ -136,7 +143,7 @@ func TestCollapsedActivityFoldsSuccessfulCommandRunsToOneLine(t *testing.T) {
 	for _, detail := range []string{"container ids", "crw-rw----", "snapshots", "Tool:", "Arguments:"} {
 		require.NotContains(t, expanded, detail)
 	}
-	require.NotContains(t, expanded, "×4")
+	require.NotContains(t, expanded, "4 tools")
 }
 
 func TestCollapsedActivityFoldsRunsAcrossInterleavedReads(t *testing.T) {
@@ -158,9 +165,7 @@ func TestCollapsedActivityFoldsRunsAcrossInterleavedReads(t *testing.T) {
 	collapsed := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	lines := strings.Split(collapsed, "\n")
 	require.Len(t, lines, 1, "the mixed run folds into one summary line")
-	require.Contains(t, lines[0], "✗ ×5", "the failure is reflected in the summary marker and total")
-	require.Contains(t, lines[0], "4 succeeded")
-	require.Contains(t, lines[0], "1 failed")
+	require.Contains(t, lines[0], "✗ 5 tools (4 ok, 1 failed)", "the failure is reflected in the summary marker and counts")
 	require.Contains(t, lines[0], "sed -n 1,30p", "the newest status stays visible")
 	require.NotContains(t, collapsed, "bindings.lua", "the interleaved read is folded away")
 	require.NotContains(t, collapsed, "exited with status 1", "failure output waits for Ctrl+O")
@@ -185,8 +190,8 @@ func TestCollapsedActivityPinsSkillLoads(t *testing.T) {
 	lines := strings.Split(collapsed, "\n")
 	require.Len(t, lines, 3, "skill load splits the run into two folds plus its own line")
 	require.Contains(t, lines[0], "ls -la", "the lone command before the skill keeps its own line")
-	require.Contains(t, lines[1], "skill  omarchy", "skill loads never fold and stay visible")
-	require.Contains(t, lines[2], "×2", "commands after the skill fold separately")
+	require.Contains(t, lines[1], "skill omarchy", "skill loads never fold and stay visible")
+	require.Contains(t, lines[2], "2 tools", "commands after the skill fold separately")
 	require.Contains(t, lines[2], "docker ps -a")
 	require.NotContains(t, collapsed, "skill body")
 }
@@ -208,9 +213,7 @@ func TestCollapsedActivityFoldsFailuresIntoSummary(t *testing.T) {
 	collapsed := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	lines := strings.Split(collapsed, "\n")
 	require.Len(t, lines, 1, "failures no longer split the folded run")
-	require.Contains(t, lines[0], "✗ ×3")
-	require.Contains(t, lines[0], "2 succeeded")
-	require.Contains(t, lines[0], "1 failed")
+	require.Contains(t, lines[0], "✗ 3 tools (2 ok, 1 failed)")
 	require.Contains(t, lines[0], "git diff", "the newest status stays visible")
 	require.NotContains(t, collapsed, "docker ps -a", "older calls stay folded away")
 	require.NotContains(t, collapsed, "missing symbol", "failure output waits for Ctrl+O")
@@ -218,9 +221,10 @@ func TestCollapsedActivityFoldsFailuresIntoSummary(t *testing.T) {
 	m.activityExpanded = true
 	expanded := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	require.Contains(t, expanded, "docker ps -a")
+	require.Contains(t, expanded, "└ ")
 	require.Contains(t, expanded, "missing symbol")
 	require.Contains(t, expanded, "git diff")
-	require.NotContains(t, expanded, "×3")
+	require.NotContains(t, expanded, "3 tools")
 }
 
 func TestActivityHiddenModesDoNotLeakHints(t *testing.T) {
@@ -228,7 +232,7 @@ func TestActivityHiddenModesDoNotLeakHints(t *testing.T) {
 	m := newTodoTestMods(t)
 	m.width, m.height = 80, 24
 	m.activityBlocks = map[string][]activityRecord{"x": {{status: "read a"}, {status: "read b"}}}
-	require.Contains(t, m.activityHelp(), "Ctrl+O expand")
+	require.Contains(t, ansi.Strip(m.activityHelp()), "Ctrl+O expand")
 	m.Config.HideToolStatus = true
 	require.Empty(t, m.activityHelp())
 	m.Config.HideToolStatus = false
@@ -245,20 +249,20 @@ func TestActivityToggleRequiresFoldedGroup(t *testing.T) {
 	}{
 		{name: "no completed operations"},
 		{name: "single command", blocks: map[string][]activityRecord{
-			"a": {{status: "✓ shell  git status"}},
+			"a": {{status: "✓ shell git status"}},
 		}},
 		{name: "consecutive commands including a failure", blocks: map[string][]activityRecord{
-			"a": {{status: "✓ shell  git status"}, {status: "✗ shell  git diff", failure: "exit 1"}},
+			"a": {{status: "✓ shell git status"}, {status: "✗ shell git diff", failure: "exit 1"}},
 		}, folds: true},
 		{name: "skill splits commands", blocks: map[string][]activityRecord{
-			"a": {{status: "✓ shell  git status"}, {pinned: true}, {status: "✓ shell  git diff"}},
+			"a": {{status: "✓ shell git status"}, {pinned: true}, {status: "✓ shell git diff"}},
 		}},
 		{name: "commands in separate blocks", blocks: map[string][]activityRecord{
-			"a": {{status: "✓ shell  git status"}},
-			"b": {{status: "✓ shell  git diff"}},
+			"a": {{status: "✓ shell git status"}},
+			"b": {{status: "✓ shell git diff"}},
 		}},
 		{name: "consecutive commands", blocks: map[string][]activityRecord{
-			"a": {{status: "✓ shell  git status"}, {status: "✓ shell  git diff"}},
+			"a": {{status: "✓ shell git status"}, {status: "✓ shell git diff"}},
 		}, folds: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -266,14 +270,14 @@ func TestActivityToggleRequiresFoldedGroup(t *testing.T) {
 			m.width, m.height = 80, 24
 			m.activityBlocks = tc.blocks
 			if tc.folds {
-				require.Contains(t, m.activityHelp(), "Ctrl+O expand")
+				require.Contains(t, ansi.Strip(m.activityHelp()), "Ctrl+O expand")
 			} else {
 				require.Empty(t, m.activityHelp())
 			}
 			m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 			require.Equal(t, tc.folds, m.activityExpanded)
 			if tc.folds {
-				require.Contains(t, m.activityHelp(), "Ctrl+O collapse")
+				require.Contains(t, ansi.Strip(m.activityHelp()), "Ctrl+O collapse")
 			} else {
 				require.Empty(t, m.activityHelp())
 			}
@@ -355,16 +359,16 @@ func TestThoughtPanelFoldsBehindCtrlO(t *testing.T) {
 
 	require.Empty(t, m.activityBlocks, "a thinking block is not a tool activity record")
 	collapsed := ansi.Strip(m.glamOutput)
-	require.Contains(t, collapsed, "Thinking")
+	require.Contains(t, collapsed, "◇ Thinking")
 	require.Contains(t, collapsed, "consider the options", "the summary keeps a one-line preview")
 	require.NotContains(t, collapsed, "choose the second one", "collapsed thinking hides the full reasoning")
-	require.Contains(t, m.activityHelp(), "Ctrl+O expand", "a lone thinking panel must offer the fold toggle")
+	require.Contains(t, ansi.Strip(m.activityHelp()), "Ctrl+O expand", "a lone thinking panel must offer the fold toggle")
 
 	m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 
 	expanded := ansi.Strip(m.glamOutput)
 	require.Contains(t, expanded, "choose the second one", "Ctrl+O reveals the full thinking panel")
-	require.Contains(t, m.activityHelp(), "Ctrl+O collapse")
+	require.Contains(t, ansi.Strip(m.activityHelp()), "Ctrl+O collapse")
 
 	// Retries restore the folded panel registry so the toggle keeps working.
 	m.saveCompletionCheckpoint(nil)

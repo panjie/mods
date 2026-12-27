@@ -36,6 +36,7 @@ type ProcessConfig struct {
 type processRunArgs struct {
 	Watch     bool              `json:"watch"`
 	Elevated  bool              `json:"elevated"`
+	Purpose   string            `json:"purpose"`
 	Program   string            `json:"program"`
 	Args      []string          `json:"args"`
 	Cwd       string            `json:"cwd"`
@@ -256,7 +257,7 @@ func runProcess(ctx context.Context, cfg ProcessConfig, root string, args proces
 			if last == "" {
 				last = stdout.LastLine()
 			}
-			cfg.Progress(ctx, ShellProgress{Tool: "process_run", Command: display, Elapsed: elapsed, LastOutput: last})
+			cfg.Progress(ctx, ShellProgress{Tool: "process_run", Purpose: args.Purpose, Command: display, Elapsed: elapsed, LastOutput: last})
 		},
 	}).Run()
 	if err != nil {

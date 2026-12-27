@@ -75,61 +75,61 @@ func ToolDisplayName(name string) string {
 }
 
 // ToolOperationLabel renders the live "running" label. It favors a short verb
-// plus the most meaningful argument so the footer reads like a status line,
-// not a protocol dump.
+// plus the most meaningful argument (or user-language purpose for commands) so
+// the footer reads like a clean status line, not a protocol dump.
 func ToolOperationLabel(name string, data []byte, width int) string {
 	args := ToolOperationArgs(data)
 	switch name {
 	case "web_fetch":
 		if url := OneLinePreview(ArgString(args, "url")); url != "" {
-			return TruncateOperationStatus("read web  "+url, width)
+			return TruncateOperationStatus("read web "+url, width)
 		}
 	case "web_search":
 		if query := OneLinePreview(ArgString(args, "query")); query != "" {
-			return TruncateOperationStatus("search web  "+query, width)
+			return TruncateOperationStatus("search web "+query, width)
 		}
 	case "shell_run":
-		if command := ShellCommandPreview(ArgString(args, "command")); command != "" {
-			return TruncateOperationStatus("shell  "+command, width)
+		if summary := commandActivityPreview("shell_run", args); summary != "" {
+			return TruncateOperationStatus("shell "+summary, width)
 		}
 	case "powershell_run":
-		if command := ShellCommandPreview(ArgString(args, "command")); command != "" {
-			return TruncateOperationStatus("powershell  "+command, width)
+		if summary := commandActivityPreview("powershell_run", args); summary != "" {
+			return TruncateOperationStatus("powershell "+summary, width)
 		}
 	case "process_run":
-		if command := ProcessCommandPreview(args); command != "" {
-			return TruncateOperationStatus("process  "+command, width)
+		if summary := commandActivityPreview("process_run", args); summary != "" {
+			return TruncateOperationStatus("process "+summary, width)
 		}
 	case "fs_read_file":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("read  "+path, width)
+			return TruncateOperationStatus("read "+path, width)
 		}
 	case "fs_write_file":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("write  "+path, width)
+			return TruncateOperationStatus("write "+path, width)
 		}
 	case "fs_replace":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("replace  "+path, width)
+			return TruncateOperationStatus("replace "+path, width)
 		}
 	case "fs_list_dir":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("list  "+path, width)
+			return TruncateOperationStatus("list "+path, width)
 		}
 	case "fs_stat":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("stat  "+path, width)
+			return TruncateOperationStatus("stat "+path, width)
 		}
 	case "fs_search":
 		query := OneLinePreview(ArgString(args, "query"))
 		path := OneLinePreview(ArgString(args, "path"))
 		switch {
 		case query != "" && path != "":
-			return TruncateOperationStatus("search  "+query+" in "+path, width)
+			return TruncateOperationStatus("search "+query+" in "+path, width)
 		case query != "":
-			return TruncateOperationStatus("search  "+query, width)
+			return TruncateOperationStatus("search "+query, width)
 		case path != "":
-			return TruncateOperationStatus("search  in "+path, width)
+			return TruncateOperationStatus("search in "+path, width)
 		}
 	case "fs_largest":
 		path := OneLinePreview(ArgString(args, "path"))
@@ -138,32 +138,32 @@ func ToolOperationLabel(name string, data []byte, width int) string {
 			kind = "files"
 		}
 		if path != "" {
-			return TruncateOperationStatus("largest  "+kind+" in "+path, width)
+			return TruncateOperationStatus("largest "+kind+" in "+path, width)
 		}
-		return TruncateOperationStatus("largest  "+kind, width)
+		return TruncateOperationStatus("largest "+kind, width)
 	case "fs_delete_file":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("delete  "+path, width)
+			return TruncateOperationStatus("delete "+path, width)
 		}
 	case "fs_delete_dir":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("delete dir  "+path, width)
+			return TruncateOperationStatus("delete dir "+path, width)
 		}
 	case "fs_mkdir":
 		if path := OneLinePreview(ArgString(args, "path")); path != "" {
-			return TruncateOperationStatus("mkdir  "+path, width)
+			return TruncateOperationStatus("mkdir "+path, width)
 		}
 	case "fs_copy":
 		source := OneLinePreview(ArgString(args, "source_path"))
 		dest := OneLinePreview(ArgString(args, "dest_path"))
 		if source != "" && dest != "" {
-			return TruncateOperationStatus("copy  "+source+" → "+dest, width)
+			return TruncateOperationStatus("copy "+source+" → "+dest, width)
 		}
 	case "fs_move":
 		source := OneLinePreview(ArgString(args, "source_path"))
 		dest := OneLinePreview(ArgString(args, "dest_path"))
 		if source != "" && dest != "" {
-			return TruncateOperationStatus("move  "+source+" → "+dest, width)
+			return TruncateOperationStatus("move "+source+" → "+dest, width)
 		}
 	case "fs_apply_patch":
 		return TruncateOperationStatus("apply patch", width)
@@ -171,23 +171,91 @@ func ToolOperationLabel(name string, data []byte, width int) string {
 		return TruncateOperationStatus("update plan", width)
 	case "request_user_input":
 		if question := OneLinePreview(ArgString(args, "question")); question != "" {
-			return TruncateOperationStatus("ask  "+question, width)
+			return TruncateOperationStatus("ask "+question, width)
 		}
 	case "load_skill":
 		skillName := OneLinePreview(ArgString(args, "name"))
 		file := OneLinePreview(ArgString(args, "file"))
 		if skillName != "" && file != "" {
-			return TruncateOperationStatus("skill  "+skillName+"  ("+file+")", width)
+			return TruncateOperationStatus("skill "+skillName+" ("+file+")", width)
 		}
 		if skillName != "" {
-			return TruncateOperationStatus("skill  "+skillName, width)
+			return TruncateOperationStatus("skill "+skillName, width)
 		}
 		return TruncateOperationStatus("load skill", width)
 	}
 	if summary := ToolArgsSummary(args); summary != "" {
-		return TruncateOperationStatus("run  "+name+"  ("+summary+")", width)
+		return TruncateOperationStatus("run "+name+" ("+summary+")", width)
 	}
-	return TruncateOperationStatus("run  "+name, width)
+	return TruncateOperationStatus("run "+name, width)
+}
+
+func commandActivityPreview(name string, args map[string]any) string {
+	if purpose := OneLinePreview(ArgString(args, "purpose")); purpose != "" {
+		return purpose
+	}
+	if name == "process_run" {
+		return ProcessCommandPreview(args)
+	}
+	return ShellCommandPreview(ArgString(args, "command"))
+}
+
+// knownToolVerbs lists the display verbs emitted by ToolDisplayName and
+// ToolOperationLabel, ordered longest-first so multi-word verbs match ahead
+// of single-word prefixes.
+var knownToolVerbs = []string{
+	"search web",
+	"read web",
+	"delete dir",
+	"apply patch",
+	"update plan",
+	"load skill",
+	"powershell",
+	"download",
+	"process",
+	"replace",
+	"largest",
+	"delete",
+	"images",
+	"search",
+	"media",
+	"mkdir",
+	"shell",
+	"skill",
+	"write",
+	"copy",
+	"list",
+	"move",
+	"plan",
+	"read",
+	"stat",
+	"ask",
+	"run",
+}
+
+// SplitToolOperation splits a plain tool status or operation string into its
+// display verb, primary summary/target, and optional trailing metadata after
+// the middle-dot separator. Callers use these parts to apply distinct
+// typographic hierarchy without losing plain-text simplicity.
+func SplitToolOperation(text string) (verb, detail, tail string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", "", ""
+	}
+	head := text
+	if idx := strings.Index(text, " · "); idx >= 0 {
+		head = strings.TrimSpace(text[:idx])
+		tail = strings.TrimSpace(text[idx+len(" · "):])
+	}
+	for _, candidate := range knownToolVerbs {
+		if head == candidate {
+			return candidate, "", tail
+		}
+		if strings.HasPrefix(head, candidate+" ") {
+			return candidate, strings.TrimSpace(head[len(candidate):]), tail
+		}
+	}
+	return "", head, tail
 }
 
 func ToolOperationArgs(data []byte) map[string]any {
@@ -327,10 +395,10 @@ func TruncateOperationStatus(s string, width int) string {
 	if ansi.StringWidth(s) <= width {
 		return s
 	}
-	if width <= 3 {
+	if width <= 2 {
 		return ansi.Truncate(s, width, "")
 	}
-	return ansi.Truncate(s, width, "...")
+	return ansi.Truncate(s, width, "…")
 }
 
 // if the input is whitespace only, make it empty.

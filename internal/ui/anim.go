@@ -51,6 +51,23 @@ func (a Anim) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+// Elapsed returns the duration spent in the current phase.
+func (a Anim) Elapsed() time.Duration {
+	return a.elapsed
+}
+
+// FormatElapsed formats a live operation duration concisely for status lines.
+func FormatElapsed(d time.Duration) string {
+	if d < time.Second {
+		return ""
+	}
+	secs := int(d.Seconds())
+	if secs < 60 {
+		return fmt.Sprintf("%ds", secs)
+	}
+	return fmt.Sprintf("%dm%02ds", secs/60, secs%60)
+}
+
 // Indicator is also used beside an existing operation label to avoid showing
 // a second generic status for the same activity.
 func (a Anim) Indicator() string {
@@ -65,11 +82,11 @@ func (a Anim) View() tea.View {
 	case PhaseTool:
 		label = "Working"
 	}
-	suffix := ""
-	if a.elapsed >= time.Second {
-		suffix = fmt.Sprintf(" · %ds", int(a.elapsed.Seconds()))
+	out := a.Indicator() + " " + a.Styles.Interaction.Body.Render(label)
+	if elapsed := FormatElapsed(a.elapsed); elapsed != "" {
+		out += a.Styles.Interaction.Subtle.Render(" · " + elapsed)
 	}
-	return tea.NewView(a.Indicator() + a.Styles.Interaction.Muted.Render(" "+label+suffix))
+	return tea.NewView(out)
 }
 
 type SpinnerPhase int

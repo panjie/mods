@@ -38,7 +38,7 @@ func TestTodoSummary(t *testing.T) {
 func TestTodoToolSurfaces(t *testing.T) {
 	require.Equal(t, "update plan", ToolOperationLabel("todo_write", todoArgs(), 80))
 	status := ToolResultStatus("todo_write", todoArgs(), nil, 80)
-	require.Contains(t, status, "✓ plan  3 items · 1 completed, 1 in progress")
+	require.Contains(t, status, "✓ plan 3 items · 1 completed, 1 in progress")
 }
 
 func TestTodoFooterLine(t *testing.T) {
@@ -51,10 +51,7 @@ func TestTodoFooterLine(t *testing.T) {
 	t.Run("in-progress plan shows current step", func(t *testing.T) {
 		line := TodoFooterLine(styles, TodoItemsFromArgs(todoArgs()), 80)
 		stripped := ansi.Strip(line)
-		require.Contains(t, stripped, "Plan")
-		require.Contains(t, stripped, "1/3")
-		require.Contains(t, stripped, "▸ analyze init.el")
-		require.True(t, strings.HasPrefix(stripped, "Plan"), "badge leads the line: %q", stripped)
+		require.Equal(t, "  ▸ Plan 1/3 · analyze init.el", stripped)
 	})
 
 	t.Run("no in-progress falls back to first pending", func(t *testing.T) {
@@ -64,9 +61,7 @@ func TestTodoFooterLine(t *testing.T) {
 			{Content: "third", Status: "pending"},
 		}
 		stripped := ansi.Strip(TodoFooterLine(styles, items, 80))
-		require.Contains(t, stripped, "1/3")
-		require.Contains(t, stripped, "second")
-		require.NotContains(t, stripped, "▸")
+		require.Equal(t, "  ○ Plan 1/3 · second", stripped)
 	})
 
 	t.Run("all completed reports done", func(t *testing.T) {
@@ -76,8 +71,7 @@ func TestTodoFooterLine(t *testing.T) {
 			{Content: "third", Status: "completed"},
 		}
 		stripped := ansi.Strip(TodoFooterLine(styles, items, 80))
-		require.Contains(t, stripped, "3/3 done")
-		require.NotContains(t, stripped, "▸")
+		require.Equal(t, "  ✓ Plan 3/3 done", stripped)
 	})
 
 	t.Run("long step truncates to width", func(t *testing.T) {
@@ -100,7 +94,7 @@ func TestTodoDockBoundsAndActiveStep(t *testing.T) {
 		require.LessOrEqual(t, lipgloss.Height(panel), height)
 		require.LessOrEqual(t, lipgloss.Width(panel), 33)
 		if height >= 10 {
-			require.Contains(t, ansi.Strip(panel), "16. [~] 任务 16")
+			require.Contains(t, ansi.Strip(panel), "16. ▸ 任务 16")
 		}
 		if height == 10 {
 			require.Contains(t, ansi.Strip(panel), "earlier steps")

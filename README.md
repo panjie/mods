@@ -65,6 +65,13 @@ OpenAI-compatible endpoint can be added in `mods.yml`.
 brew install panjie/tap/mods
 ```
 
+On Windows, with [Scoop](https://scoop.sh/):
+
+```powershell
+scoop bucket add panjie https://github.com/panjie/scoop-bucket
+scoop install panjie/mods   # the main bucket also has a different mods app
+```
+
 Or, with Go 1.25.8+:
 
 ```sh
@@ -91,7 +98,7 @@ debug information while retaining git version metadata. It honors `PREFIX`,
 `BINDIR`, `DESTDIR`, and `XDG_BIN_HOME`.
 On all platforms the default install path is `$HOME/.local/bin/mods` (`mods.exe` on Windows).
 
-Prebuilt Windows portable ZIPs are published on the [releases] page.
+Prebuilt Windows portable ZIPs and Scoop packages are published from the [releases] page.
 The latest nightly build is published as the [nightly prerelease].
 
 [releases]: https://github.com/panjie/mods/releases

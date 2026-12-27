@@ -29,12 +29,17 @@ jobs:
           go-version: stable
           check-latest: true
 
-      - name: Check Homebrew tap token
+      - name: Check tap tokens
         env:
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          SCOOP_BUCKET_GITHUB_TOKEN: ${{ secrets.SCOOP_BUCKET_GITHUB_TOKEN }}
         run: |
           if [ -z "$HOMEBREW_TAP_GITHUB_TOKEN" ]; then
             echo "HOMEBREW_TAP_GITHUB_TOKEN is required to update panjie/homebrew-tap." >&2
+            exit 1
+          fi
+          if [ -z "$SCOOP_BUCKET_GITHUB_TOKEN" ] && [ -z "$HOMEBREW_TAP_GITHUB_TOKEN" ]; then
+            echo "SCOOP_BUCKET_GITHUB_TOKEN or HOMEBREW_TAP_GITHUB_TOKEN is required to update panjie/scoop-bucket." >&2
             exit 1
           fi
 
@@ -144,5 +149,95 @@ jobs:
           fi
 
           git add Formula/mods.rb
+          git commit -m "Update mods to ${tag}"
+          git push
+
+      - name: Checkout Scoop bucket
+        uses: actions/checkout@v6
+        with:
+          repository: panjie/scoop-bucket
+          path: scoop-bucket
+          token: ${{ secrets.SCOOP_BUCKET_GITHUB_TOKEN || secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+      - name: Update Scoop manifest
+        run: |
+          set -euo pipefail
+
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          release_url="https://github.com/panjie/mods/releases/download/${tag}"
+          checksums="dist/checksums.txt"
+          windows_x64="mods_${version}_Windows_x86_64.zip"
+          windows_arm64="mods_${version}_Windows_arm64.zip"
+
+          checksum() {
+            local asset="$1"
+            awk -v asset="$asset" '$2 == asset { print $1 }' "$checksums"
+          }
+
+          x64_sha="$(checksum "$windows_x64")"
+          arm64_sha="$(checksum "$windows_arm64")"
+          if [ -z "$x64_sha" ] || [ -z "$arm64_sha" ]; then
+            echo "Missing Windows checksum in $checksums" >&2
+            exit 1
+          fi
+
+          mkdir -p scoop-bucket
+          python3 - "$scoop-bucket/mods.json" "$version" "$release_url" "$windows_x64" "$windows_arm64" "$x64_sha" "$arm64_sha" <<'PY'
+          import json
+          import sys
+
+          path, version, release_url, x64_name, arm64_name, x64_sha, arm64_sha = sys.argv[1:]
+          manifest = {
+              "version": version,
+              "description": "AI agent for your terminal",
+              "homepage": "https://github.com/panjie/mods",
+              "license": "MIT",
+              "architecture": {
+                  "64bit": {
+                      "url": f"{release_url}/{x64_name}",
+                      "hash": x64_sha,
+                      "extract_dir": f"mods_{version}_Windows_x86_64",
+                  },
+                  "arm64": {
+                      "url": f"{release_url}/{arm64_name}",
+                      "hash": arm64_sha,
+                      "extract_dir": f"mods_{version}_Windows_arm64",
+                  },
+              },
+              "bin": "mods.exe",
+              "checkver": "github",
+              "autoupdate": {
+                  "architecture": {
+                      "64bit": {
+                          "url": "https://github.com/panjie/mods/releases/download/v$version/mods_$version_Windows_x86_64.zip",
+                          "extract_dir": "mods_$version_Windows_x86_64",
+                      },
+                      "arm64": {
+                          "url": "https://github.com/panjie/mods/releases/download/v$version/mods_$version_Windows_arm64.zip",
+                          "extract_dir": "mods_$version_Windows_arm64",
+                      },
+                  },
+                  "hash": {
+                      "url": "https://github.com/panjie/mods/releases/download/v$version/checksums.txt",
+                      "regex": "$sha256\\s+$basename",
+                  },
+              },
+          }
+          with open(path, "w", encoding="utf-8", newline="\n") as manifest_file:
+              json.dump(manifest, manifest_file, indent=2, ensure_ascii=False)
+              manifest_file.write("\n")
+          PY
+
+          cd scoop-bucket
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet -- mods.json; then
+            echo "Scoop manifest is already up to date."
+            exit 0
+          fi
+
+          git add mods.json
           git commit -m "Update mods to ${tag}"
           git push

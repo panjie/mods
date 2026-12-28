@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/panjie/mods/internal/ui"
 	"github.com/stretchr/testify/require"
 )
 
@@ -747,5 +748,33 @@ func TestSetupSummaryUsesSectionsAndOmitsIrrelevantKeyRows(t *testing.T) {
 		require.NotContains(t, view, "API key", "ollama does not use an API key")
 		require.Contains(t, view, "━", "the review page keeps the step progress visible")
 		require.LessOrEqual(t, lipgloss.Height(view), 40)
+	})
+}
+
+func TestSetupNerdGlyphs(t *testing.T) {
+	setupFixture(t, func(m *setupModel) {
+		config.NerdFontGlyphs = true
+		m.page = setupDiscovery
+		m.draft().discovered = true
+		m.draft().models = []string{"alpha", "beta"}
+		m.draft().selected = []string{"alpha"}
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+
+		view := ansi.Strip(m.View().Content)
+		require.Contains(t, view, ui.NerdChevron)
+		require.Contains(t, view, ui.NerdCheckOn)
+		require.Contains(t, view, ui.NerdCheckOff)
+		require.Contains(t, view, ui.NerdMark+" Found 2 models")
+		require.NotContains(t, view, "[x]")
+		require.NotContains(t, view, "[ ]")
+
+		m.busy = "Testing connection"
+		busyView := ansi.Strip(m.View().Content)
+		require.Contains(t, busyView, ui.NerdProgress+" Testing connection")
+
+		m.busy = ""
+		m.err = errors.New("boom")
+		errView := ansi.Strip(m.View().Content)
+		require.Contains(t, errView, ui.NerdAlert+" boom")
 	})
 }

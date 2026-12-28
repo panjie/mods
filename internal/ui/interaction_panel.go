@@ -250,9 +250,16 @@ func packInteractionActions(styles InteractionStyles, width int, actions []Inter
 	return lines
 }
 
+func interactionCursorGlyph(styles InteractionStyles) string {
+	if styles.NerdGlyphs {
+		return NerdChevron
+	}
+	return "❯"
+}
+
 func renderInteractionAction(styles InteractionStyles, action InteractionAction) string {
 	if action.Selected {
-		return styles.Cursor.Render("❯") + " " + styles.Selected.Render(strings.TrimSpace(action.Key+" "+action.Label))
+		return styles.Cursor.Render(interactionCursorGlyph(styles)) + " " + styles.Selected.Render(strings.TrimSpace(action.Key+" "+action.Label))
 	}
 	key := styles.Key.Render(action.Key)
 	if action.Label == "" {
@@ -268,7 +275,7 @@ func renderInteractionAction(styles InteractionStyles, action InteractionAction)
 func RenderStackedInteractionAction(styles InteractionStyles, width int, action InteractionAction) []string {
 	cursor := "  "
 	if action.Selected {
-		cursor = styles.Cursor.Render("❯") + " "
+		cursor = styles.Cursor.Render(interactionCursorGlyph(styles)) + " "
 	}
 	keyPart := ""
 	keyWidth := 0

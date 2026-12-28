@@ -80,19 +80,20 @@ type Mods struct {
 	compactedText   string
 	// retryCheckpoint contains only completed model/tool rounds. Failed streams
 	// may append partial assistant messages, so their history is not resumable.
-	retryCheckpoint         *completionCheckpoint
-	cancelRequest           []context.CancelFunc
-	cancelMu                sync.Mutex
-	anim                    tea.Model
-	activeOperation         string
-	thinkActive             bool
-	responseOutputStarted   bool
-	responseBoundaryPending bool
-	width                   int
-	height                  int
-	showOperationStatus     bool
-	Thought                 string
-	thoughtFlushed          bool
+	retryCheckpoint           *completionCheckpoint
+	cancelRequest             []context.CancelFunc
+	cancelMu                  sync.Mutex
+	anim                      tea.Model
+	activeOperation           string
+	thinkActive               bool
+	responseOutputStarted     bool
+	responseBoundaryPending   bool
+	width                     int
+	height                    int
+	showOperationStatus       bool
+	projectInstructionsInTurn bool
+	Thought                   string
+	thoughtFlushed            bool
 	// todoItems mirrors the most recent todo_write plan so the bottom panel can
 	// render persistent progress. Updated on the Update goroutine from
 	// handleToolCallsDone; reset per turn by setupStreamContext when the
@@ -219,6 +220,7 @@ func New(
 	requestCtx, requestCancel := context.WithCancel(ctx)
 	styles := ui.MakeStylesWithTheme(cfg.Theme, isDark)
 	styles.Interaction = ui.MakeInteractionStyles(cfg.Theme, isDark, ui.StaticBackgroundKnown())
+	styles.Interaction.NerdGlyphs = cfg.NerdFontGlyphs
 	reviewer := newSessionToolReviewer(ctx, cfg)
 	reviewer.externalReview = newOptions.externalReview
 	return &Mods{
@@ -357,6 +359,7 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if msg, ok := msg.(tea.BackgroundColorMsg); ok {
 		isDark := msg.IsDark()
 		m.Styles = ui.MakeStylesWithTheme(m.Config.Theme, isDark)
+		m.Styles.Interaction.NerdGlyphs = m.Config.NerdFontGlyphs
 		if m.glam != nil && (m.rendererWidth != m.Config.WordWrap || (os.Getenv("GLAMOUR_STYLE") == "" && m.rendererDark != isDark)) {
 			gr, err := newMarkdownRenderer(m.Config.WordWrap, isDark)
 			if err != nil {

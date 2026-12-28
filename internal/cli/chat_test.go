@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/panjie/mods/internal/proto"
 	"github.com/panjie/mods/internal/ui"
 	"github.com/stretchr/testify/require"
 )
@@ -805,6 +806,23 @@ func TestRenderChatSavedNerdGlyphs(t *testing.T) {
 	got := ansi.Strip(chatOutput.(*bytes.Buffer).String())
 	require.Contains(t, got, ui.NerdMark+" Saved")
 	require.NotContains(t, got, "✓")
+
+	banner := ansi.Strip(renderChatBanner(80))
+	require.Contains(t, banner, ui.NerdSparkle+" mods chat")
+	require.NotContains(t, banner, "◆")
+
+	model := newChatPromptModel(nil)
+	model.media = []proto.MediaAttachment{
+		{Kind: "image", Source: "shot.png"},
+		{Kind: "audio", Source: "clip.wav"},
+		{Kind: "video", Source: "demo.mp4"},
+		{Kind: "other", Source: "doc.bin"},
+	}
+	promptView := ansi.Strip(model.View().Content)
+	require.Contains(t, promptView, ui.NerdImage+" shot.png")
+	require.Contains(t, promptView, ui.NerdAudio+" clip.wav")
+	require.Contains(t, promptView, ui.NerdVideo+" demo.mp4")
+	require.Contains(t, promptView, ui.NerdAttach+" doc.bin")
 }
 
 func TestChatBannerShowsBrandAndRule(t *testing.T) {

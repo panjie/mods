@@ -56,3 +56,17 @@ func TestStackedChoiceUsesCursor(t *testing.T) {
 	require.Contains(t, rendered, "  N Deny")
 	require.Contains(t, rendered, "    Skip this action")
 }
+
+func TestInteractionPanelNerdCursor(t *testing.T) {
+	styles := MakeStyles(true).Interaction
+	styles.NerdGlyphs = true
+	rendered := ansi.Strip(RenderInteractionPanel(styles, 60, InteractionPanel{
+		Title:        "Review",
+		Choices:      []InteractionAction{{Key: "Y", Label: "Allow once", Selected: true}},
+		StackChoices: true,
+		Actions:      []InteractionAction{{Key: "Enter", Label: "Confirm", Selected: true}},
+	}))
+	require.Contains(t, rendered, NerdChevron+" Y Allow once")
+	require.Contains(t, rendered, NerdChevron+"  Enter Confirm")
+	require.NotContains(t, rendered, "❯")
+}

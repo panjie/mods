@@ -13,6 +13,7 @@ import (
 
 	"github.com/panjie/mods/internal/proto"
 	"github.com/panjie/mods/internal/testutil"
+	"github.com/panjie/mods/internal/ui"
 )
 
 func TestLoadProjectInstructions(t *testing.T) {
@@ -160,9 +161,11 @@ func TestProjectInstructionsNotice(t *testing.T) {
 		require.NotEmpty(t, shown)
 		require.True(t, strings.HasPrefix(want, shown), "notice should identify %s, rendered %q", want, shown)
 
-		require.NotNil(t, m.emitProjectInstructionsNotice())
+		require.True(t, m.recordProjectInstructionsNotice())
 		require.True(t, m.Config.ProjectInstructionsNoticeShown)
-		require.Nil(t, m.emitProjectInstructionsNotice())
+		// A second turn with a fresh Mods instance skips the already-shown notice.
+		nextTurn := newMods(func(c *Config) { c.ProjectInstructionsNoticeShown = m.Config.ProjectInstructionsNoticeShown })
+		require.False(t, nextTurn.recordProjectInstructionsNotice())
 	})
 
 	t.Run("hidden by no-instructions", func(t *testing.T) {
@@ -196,5 +199,40 @@ func TestProjectInstructionsNotice(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(blankRoot, "AGENTS.md"), []byte("\n\n"), 0o644))
 		m := newMods(func(c *Config) { c.WorkingDir = blankRoot })
 		require.Empty(t, m.projectInstructionsNoticeLine())
+	})
+
+	t.Run("merges adjacently with skill and tool lines without blank line", func(t *testing.T) {
+		withOutputTTY(t, true)
+		oldErrTTY := IsErrorTTY
+		IsErrorTTY = func() bool { return true }
+		t.Cleanup(func() { IsErrorTTY = oldErrTTY })
+
+		m := newTodoTestMods(t)
+		m.Config.WorkingDir = root
+		m.Config.InteractiveTTYAvailable = true
+		m.Config.NerdFontGlyphs = true
+		m.showOperationStatus = true
+		m.width, m.height = 120, 24
+
+		require.True(t, m.recordProjectInstructionsNotice())
+		require.Empty(t, m.Output, "notice must never pollute raw model output")
+		require.False(t, m.hasFoldableActivity(), "pinned notice alone is not foldable")
+
+		// Visible during requestState before the first response chunk arrives.
+		m.state = requestState
+		reqView := ansi.Strip(m.viewContent())
+		require.Contains(t, reqView, ui.NerdDocument+" Project instructions:")
+
+		m.toolResultOutputCmd("load_skill", []byte(`{"name":"ai-year-in-review"}`), nil, "skill body")
+		m.toolResultOutputCmd("fs_read_file", []byte(`{"path":"a.go"}`), nil, "a")
+		m.toolResultOutputCmd("shell_run", []byte(`{"command":"echo hi","purpose":"check"}`), nil, "hi")
+
+		plain := strings.TrimSpace(ansi.Strip(m.glamOutput))
+		lines := strings.Split(plain, "\n")
+		require.Len(t, lines, 3, "instructions, skill, and folded tools must render without blank lines between them: %q", plain)
+		require.Contains(t, lines[0], ui.NerdDocument+" Project instructions:")
+		require.Contains(t, lines[1], ui.NerdSkill+" skill ai-year-in-review")
+		require.Contains(t, lines[2], ui.NerdMark+" 2 tools")
+		require.Empty(t, m.Output)
 	})
 }

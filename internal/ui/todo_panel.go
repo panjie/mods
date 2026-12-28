@@ -137,12 +137,13 @@ func TodoFooterLine(styles Styles, items []TodoItem, width int) string {
 	completed, _ := todoCounts(items)
 	progress := fmt.Sprintf("%d/%d", completed, len(items))
 
-	icon := i.Success.Render("✓")
+	doneGlyph, activeGlyph, pendingGlyph := todoStatusGlyphs(i.NerdGlyphs)
+	icon := i.Success.Render(doneGlyph)
 	step := ""
 	allDone := true
 	for idx := range items {
 		if items[idx].Status == "in_progress" {
-			icon = i.Info.Bold(true).Render("▸")
+			icon = i.Info.Bold(true).Render(activeGlyph)
 			step = OneLinePreview(items[idx].Content)
 			allDone = false
 			break
@@ -150,7 +151,7 @@ func TodoFooterLine(styles Styles, items []TodoItem, width int) string {
 	}
 	if allDone && completed < len(items) {
 		allDone = false
-		icon = i.Subtle.Render("○")
+		icon = i.Subtle.Render(pendingGlyph)
 		for idx := range items {
 			if items[idx].Status == "pending" {
 				step = OneLinePreview(items[idx].Content)
@@ -174,14 +175,22 @@ func TodoFooterLine(styles Styles, items []TodoItem, width int) string {
 	return line
 }
 
+func todoStatusGlyphs(nerd bool) (done, active, pending string) {
+	if nerd {
+		return NerdMark, NerdPlay, NerdCircle
+	}
+	return "✓", "▸", "○"
+}
+
 func todoItemLine(styles InteractionStyles, index int, item TodoItem) string {
 	num := fmt.Sprintf("%d.", index)
+	doneGlyph, activeGlyph, pendingGlyph := todoStatusGlyphs(styles.NerdGlyphs)
 	switch item.Status {
 	case "completed":
-		return styles.Subtle.Render(num) + " " + styles.Success.Render("✓") + " " + styles.Subtle.Render(item.Content)
+		return styles.Subtle.Render(num) + " " + styles.Success.Render(doneGlyph) + " " + styles.Subtle.Render(item.Content)
 	case "in_progress":
-		return styles.Info.Render(num) + " " + styles.Info.Bold(true).Render("▸") + " " + styles.Title.Render(item.Content)
+		return styles.Info.Render(num) + " " + styles.Info.Bold(true).Render(activeGlyph) + " " + styles.Title.Render(item.Content)
 	default:
-		return styles.Subtle.Render(num) + " " + styles.Subtle.Render("○") + " " + styles.Body.Render(item.Content)
+		return styles.Subtle.Render(num) + " " + styles.Subtle.Render(pendingGlyph) + " " + styles.Body.Render(item.Content)
 	}
 }

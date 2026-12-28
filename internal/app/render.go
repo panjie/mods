@@ -44,11 +44,29 @@ func (m *Mods) viewportNeeded() bool {
 	return m.glamHeight > m.height
 }
 
+func (m *Mods) nerdGlyphs() bool {
+	return (m.Config != nil && m.Config.NerdFontGlyphs) || m.Styles.Interaction.NerdGlyphs
+}
+
+func (m *Mods) interactionStyles() ui.InteractionStyles {
+	s := m.Styles.Interaction
+	if m.nerdGlyphs() {
+		s.NerdGlyphs = true
+	}
+	return s
+}
+
+func (m *Mods) stylesWithNerd() Styles {
+	s := m.Styles
+	s.Interaction = m.interactionStyles()
+	return s
+}
+
 // View implements tea.Model.
 func (m *Mods) View() tea.View {
 	var panel ui.CursorView
 	if m.userInput.isPending() {
-		panel = m.userInput.renderView(m.width, m.Styles.Interaction, m.userInputMaxHeight())
+		panel = m.userInput.renderView(m.width, m.interactionStyles(), m.userInputMaxHeight())
 		m.renderedUserInput = &panel
 		defer func() { m.renderedUserInput = nil }()
 	}
@@ -89,10 +107,19 @@ func (m *Mods) viewContent() string {
 		return ""
 	case requestState:
 		if !debug.Enabled() {
-			if m.todoPanelVisible() {
-				return m.renderTodoLayout("")
+			content := ""
+			if !m.Config.Raw && IsOutputTTY() && len(m.activityBlocks) > 0 {
+				m.flushRender()
+				if m.viewportNeeded() {
+					content = m.glamViewport.View()
+				} else {
+					content = m.glamOutput
+				}
 			}
-			return m.renderWithOperation("")
+			if m.todoPanelVisible() {
+				return m.renderTodoLayout(content)
+			}
+			return m.renderWithOperation(content)
 		}
 	case responseState:
 		m.flushRender()
@@ -174,12 +201,12 @@ func (m *Mods) footerView() string {
 		}
 		if height >= 4 && (!todoItemsAllCompleted(m.todoItems) || m.planExpanded) {
 			if m.planExpanded {
-				plan = ui.RenderTodoDock(m.Styles.Interaction, m.width, height, m.todoItems, m.planOffset)
+				plan = ui.RenderTodoDock(m.interactionStyles(), m.width, height, m.todoItems, m.planOffset)
 			} else {
-				plan = ui.RenderTodoDock(m.Styles.Interaction, m.width, height, m.todoItems)
+				plan = ui.RenderTodoDock(m.interactionStyles(), m.width, height, m.todoItems)
 			}
 		} else if m.height-footerHeight > 1 {
-			plan = ui.TodoFooterLine(m.Styles, m.todoItems, m.width)
+			plan = ui.TodoFooterLine(m.stylesWithNerd(), m.todoItems, m.width)
 		}
 	} else if !m.userInput.isPending() && !m.reviewer.isPending() {
 		plan = m.todoPlanLine()
@@ -198,10 +225,10 @@ func (m *Mods) statusFooterView() string {
 		if m.renderedUserInput != nil {
 			return m.renderedUserInput.Content
 		}
-		return m.userInput.render(m.width, m.Styles.Interaction, m.userInputMaxHeight())
+		return m.userInput.render(m.width, m.interactionStyles(), m.userInputMaxHeight())
 	}
 	if m.reviewer.isPending() {
-		return m.reviewer.renderBanner(m.width, m.Styles.Interaction, m.height)
+		return m.reviewer.renderBanner(m.width, m.interactionStyles(), m.height)
 	}
 
 	var op string
@@ -258,7 +285,7 @@ func (m *Mods) todoPlanLine() string {
 	if m.Config == nil || !m.showOperationStatus || m.Config.Raw || m.Config.Minimal || m.Config.HideToolStatus || len(m.todoItems) == 0 || m.todoPanelVisible() {
 		return ""
 	}
-	return ui.TodoFooterLine(m.Styles, m.todoItems, m.width)
+	return ui.TodoFooterLine(m.stylesWithNerd(), m.todoItems, m.width)
 }
 
 // spinnerPhase derives the activity label from the current runtime state.
@@ -384,10 +411,18 @@ func (m *Mods) shellCompletionStatusLine(text string) string {
 	switch {
 	case strings.HasPrefix(text, "✓ "):
 		rest := strings.TrimPrefix(text, "✓ ")
-		return i.Success.Render("✓") + " " + m.styleToolStatusBody(rest, false, budget)
+		glyph, glyphStyle := "✓", i.Success
+		if m.nerdGlyphs() {
+			glyph, glyphStyle = nerdActivityGlyph(rest, i)
+		}
+		return glyphStyle.Render(glyph) + " " + m.styleToolStatusBody(rest, false, budget)
 	case strings.HasPrefix(text, "✗ "):
 		rest := strings.TrimPrefix(text, "✗ ")
-		return i.Danger.Render("✗") + " " + m.styleToolStatusBody(rest, true, budget)
+		glyph := "✗"
+		if m.nerdGlyphs() {
+			glyph = ui.NerdCross
+		}
+		return i.Danger.Render(glyph) + " " + m.styleToolStatusBody(rest, true, budget)
 	default:
 		return ""
 	}
@@ -497,11 +532,11 @@ func (m *Mods) toolResultDisplayLine(status string) string {
 		markerStyle = i.Danger
 	}
 	glyph := marker
-	if m.Config != nil && m.Config.NerdFontGlyphs {
+	if m.nerdGlyphs() {
 		if failed {
 			glyph = ui.NerdCross
 		} else {
-			glyph = ui.NerdMark
+			glyph, markerStyle = nerdActivityGlyph(rest, i)
 		}
 	}
 	bodyBudget := max(1, m.activityMaxWidth()-4)
@@ -509,8 +544,45 @@ func (m *Mods) toolResultDisplayLine(status string) string {
 	return m.clampActivityLine(line)
 }
 
+// nerdActivityGlyph selects a semantic Nerd Font icon for loaded context and
+// media resources while keeping ordinary completed tool runs on NerdMark.
+func nerdActivityGlyph(rest string, i ui.InteractionStyles) (string, lipgloss.Style) {
+	if strings.HasPrefix(rest, projectInstructionsPrefix) {
+		return ui.NerdDocument, i.Info
+	}
+	verb, _, _ := ui.SplitToolOperation(rest)
+	switch verb {
+	case "skill", "load skill":
+		return ui.NerdSkill, i.Info
+	case "images":
+		return ui.NerdImage, i.Success
+	case "media":
+		return ui.NerdAttach, i.Success
+	default:
+		return ui.NerdMark, i.Success
+	}
+}
+
 func (m *Mods) styleToolStatusBody(rest string, failed bool, maxWidth int) string {
 	i := m.Styles.Interaction
+	if restPath, ok := strings.CutPrefix(rest, projectInstructionsPrefix); ok {
+		label := projectInstructionsPrefix
+		path := strings.TrimSpace(restPath)
+		if maxWidth > 0 && path != "" {
+			if budget := maxWidth - ansi.StringWidth(label) - 1; budget > 0 {
+				path = TruncateOperationStatus(path, budget)
+			} else {
+				path = ""
+			}
+		}
+		var b strings.Builder
+		b.WriteString(i.Info.Render(label))
+		if path != "" {
+			b.WriteString(" ")
+			b.WriteString(i.Muted.Render(path))
+		}
+		return b.String()
+	}
 	verb, detail, tail := ui.SplitToolOperation(rest)
 	if maxWidth > 0 {
 		reserved := 0
@@ -586,12 +658,14 @@ func (m *Mods) appendToOutputWithDisplay(raw, display string) {
 	m.displayOutputBuilder.WriteString(display)
 	m.displayOutput = m.displayOutputBuilder.String()
 	if !IsOutputTTY() || m.Config.Raw {
-		if m.headlessOutput {
+		if m.headlessOutput || raw == "" {
 			return
 		}
-		m.contentMutex.Lock()
-		m.content = append(m.content, raw)
-		m.contentMutex.Unlock()
+		if m.contentMutex != nil {
+			m.contentMutex.Lock()
+			m.content = append(m.content, raw)
+			m.contentMutex.Unlock()
+		}
 		return
 	}
 
@@ -828,9 +902,13 @@ func (m *Mods) renderThoughtPanel(thought string) string {
 // calm accent diamond so thinking stays visually distinct from tool outcomes.
 func (m *Mods) thoughtSummaryLine(thought string) string {
 	i := m.Styles.Interaction
+	glyph := "◇"
+	if m.nerdGlyphs() {
+		glyph = ui.NerdThinking
+	}
 	var b strings.Builder
 	b.WriteString("  ")
-	b.WriteString(i.Info.Render("◇"))
+	b.WriteString(i.Info.Render(glyph))
 	b.WriteString(" ")
 	b.WriteString(i.Body.Render("Thinking"))
 	b.WriteString(i.Subtle.Render(fmt.Sprintf(" · %d chars", len([]rune(thought)))))

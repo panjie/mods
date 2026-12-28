@@ -15,7 +15,9 @@ import (
 )
 
 func (m *setupModel) styles() ui.InteractionStyles {
-	return ui.MakeInteractionStyles(config.Theme, m.isDark, m.backgroundKnown)
+	s := ui.MakeInteractionStyles(config.Theme, m.isDark, m.backgroundKnown)
+	s.NerdGlyphs = config.NerdFontGlyphs
+	return s
 }
 func (m *setupModel) panelWidth() int { return max(1, min(92, m.width-1)) }
 func (m *setupModel) contentWidth() int {
@@ -342,21 +344,27 @@ func setupStorageLabel(storage string) string {
 // When wrap is false, overlong labels are truncated with an ellipsis instead,
 // so an option always stays on a single line.
 func setupOptionLines(s ui.InteractionStyles, width int, label string, focused, multi, checked, wrap bool) []string {
+	cursorGlyph, checkMark := "❯", "✓"
+	checkOn, checkOff := "[x]", "[ ]"
+	if s.NerdGlyphs {
+		cursorGlyph, checkMark = ui.NerdChevron, ui.NerdMark
+		checkOn, checkOff = ui.NerdCheckOn, ui.NerdCheckOff
+	}
 	cursor := "  "
 	switch {
 	case focused:
-		cursor = s.Cursor.Render("❯") + " "
+		cursor = s.Cursor.Render(cursorGlyph) + " "
 	case !multi && checked:
 		// A quiet check marks the current single-select value even after the
 		// cursor moves away, without adding another gutter column.
-		cursor = s.Success.Render("✓") + " "
+		cursor = s.Success.Render(checkMark) + " "
 	}
 	check := ""
 	if multi {
 		if checked {
-			check = s.Success.Render("[x]") + " "
+			check = s.Success.Render(checkOn) + " "
 		} else {
-			check = s.Muted.Render("[ ]") + " "
+			check = s.Muted.Render(checkOff) + " "
 		}
 	}
 	prefix := cursor + check
@@ -416,12 +424,16 @@ func (m *setupModel) actions() []ui.InteractionAction {
 }
 
 func (m *setupModel) statusLines(s ui.InteractionStyles, width int) []string {
+	busyGlyph, errGlyph, okGlyph := "●", "!", "✓"
+	if s.NerdGlyphs {
+		busyGlyph, errGlyph, okGlyph = ui.NerdProgress, ui.NerdAlert, ui.NerdMark
+	}
 	var lines []string
 	switch {
 	case m.busy != "":
-		lines = setupStatusText(s.Muted, s.Info.Render("● "), m.busy+"…", width)
+		lines = setupStatusText(s.Muted, s.Info.Render(busyGlyph+" "), m.busy+"…", width)
 	case m.err != nil:
-		lines = setupStatusText(s.Danger, s.Danger.Render("! "), m.redact(m.err.Error()), width)
+		lines = setupStatusText(s.Danger, s.Danger.Render(errGlyph+" "), m.redact(m.err.Error()), width)
 		guidance := ""
 		switch m.page {
 		case setupDiscovery:
@@ -435,7 +447,7 @@ func (m *setupModel) statusLines(s ui.InteractionStyles, width int) []string {
 		}
 		lines = append(lines, setupStatusText(s.Muted, "  ", guidance, width)...)
 	case m.page == setupDiscovery && m.draft().discovered:
-		lines = setupStatusText(s.Muted, s.Success.Render("✓ "), fmt.Sprintf("Found %d models · %d selected", len(m.draft().models), len(m.draft().selected)), width)
+		lines = setupStatusText(s.Muted, s.Success.Render(okGlyph+" "), fmt.Sprintf("Found %d models · %d selected", len(m.draft().models), len(m.draft().selected)), width)
 	}
 	if len(lines) == 0 {
 		return nil

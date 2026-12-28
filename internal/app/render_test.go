@@ -499,6 +499,31 @@ func TestToolResultDisplayLineNerdGlyphs(t *testing.T) {
 		"  "+styles.Interaction.Danger.Render(ui.NerdCross)+" "+styles.Interaction.Body.Render("delete")+" "+styles.Interaction.Muted.Render("mods.go")+styles.Interaction.Subtle.Render(" · ")+styles.Interaction.Danger.Render("failed"),
 		failure,
 	)
+
+	// Loaded context and media use dedicated Nerd Font icons on success,
+	// while failures always keep NerdCross.
+	require.Contains(t, ansi.Strip(m.toolResultDisplayLine("✓ Project instructions: /repo/AGENTS.md")), "  "+ui.NerdDocument+" Project instructions: /repo/AGENTS.md")
+	require.Contains(t, ansi.Strip(m.toolResultDisplayLine("✓ skill ai-year-in-review")), "  "+ui.NerdSkill+" skill ai-year-in-review")
+	require.Contains(t, ansi.Strip(m.toolResultDisplayLine("✗ skill missing · not found")), "  "+ui.NerdCross+" skill missing")
+	require.Contains(t, ansi.Strip(m.toolResultDisplayLine("✓ images img.png")), "  "+ui.NerdImage+" images img.png")
+	require.Contains(t, ansi.Strip(m.toolResultDisplayLine("✓ media clip.mp4")), "  "+ui.NerdAttach+" media clip.mp4")
+
+	// Folded all-read runs use NerdFile; mixed tool runs keep NerdMark.
+	readFold := ansi.Strip(m.renderCollapsedActivity([]activityRecord{
+		{status: "✓ read a.go", read: true},
+		{status: "✓ read b.go", read: true},
+	}))
+	require.Contains(t, readFold, "  "+ui.NerdFile+" Read 2 files")
+	mixedFold := ansi.Strip(m.renderCollapsedActivity([]activityRecord{
+		{status: "✓ read a.go", read: true},
+		{status: "✓ shell ls"},
+	}))
+	require.Contains(t, mixedFold, "  "+ui.NerdMark+" 2 tools")
+
+	// Thinking summary and shell completion footer honor NerdFontGlyphs too.
+	require.Contains(t, ansi.Strip(m.thoughtSummaryLine("check config")), "  "+ui.NerdThinking+" Thinking")
+	require.Contains(t, ansi.Strip(m.shellCompletionStatusLine("✓ shell ls · exit 0")), ui.NerdMark+" shell ls")
+	require.Contains(t, ansi.Strip(m.shellCompletionStatusLine("✗ shell ls · exit 1")), ui.NerdCross+" shell ls")
 }
 
 func TestToolResultTTYAppendsInlineDisplayBlockWithoutMutatingResponse(t *testing.T) {

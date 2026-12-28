@@ -169,10 +169,13 @@ func (m *Mods) renderCollapsedActivity(records []activityRecord) string {
 		marker = "✗"
 		markerStyle = i.Danger
 	}
-	if m.Config != nil && m.Config.NerdFontGlyphs {
-		if failed > 0 {
+	if m.nerdGlyphs() {
+		switch {
+		case failed > 0:
 			marker = ui.NerdCross
-		} else {
+		case allRead:
+			marker = ui.NerdFile
+		default:
 			marker = ui.NerdMark
 		}
 	}

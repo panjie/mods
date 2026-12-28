@@ -101,3 +101,32 @@ func TestTodoDockBoundsAndActiveStep(t *testing.T) {
 		}
 	}
 }
+
+func TestTodoPanelNerdGlyphs(t *testing.T) {
+	styles := MakeStyles(true)
+	styles.Interaction.NerdGlyphs = true
+
+	items := []TodoItem{
+		{Content: "first", Status: "completed"},
+		{Content: "second", Status: "in_progress"},
+		{Content: "third", Status: "pending"},
+	}
+	require.Equal(t, "  "+NerdPlay+" Plan 1/3 · second", ansi.Strip(TodoFooterLine(styles, items, 80)))
+
+	items[1].Status = "pending"
+	require.Equal(t, "  "+NerdCircle+" Plan 1/3 · second", ansi.Strip(TodoFooterLine(styles, items, 80)))
+
+	items[1].Status = "completed"
+	items[2].Status = "completed"
+	require.Equal(t, "  "+NerdMark+" Plan 3/3 done", ansi.Strip(TodoFooterLine(styles, items, 80)))
+
+	dockItems := []TodoItem{
+		{Content: "done step", Status: "completed"},
+		{Content: "active step", Status: "in_progress"},
+		{Content: "todo step", Status: "pending"},
+	}
+	dock := ansi.Strip(RenderTodoDock(styles.Interaction, 60, 10, dockItems))
+	require.Contains(t, dock, "1. "+NerdMark+" done step")
+	require.Contains(t, dock, "2. "+NerdPlay+" active step")
+	require.Contains(t, dock, "3. "+NerdCircle+" todo step")
+}

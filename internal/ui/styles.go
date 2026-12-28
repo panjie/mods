@@ -68,6 +68,7 @@ type InteractionStyles struct {
 	Warning      lipgloss.Style
 	Info         lipgloss.Style
 	Success      lipgloss.Style
+	NerdGlyphs   bool
 }
 
 func MakeStyles(isDark bool) (s Styles) {

@@ -48,6 +48,7 @@ func makeChatStylesForTheme(isDark bool) chatStyles {
 }
 
 func makeChatStylesForInteraction(interaction ui.InteractionStyles) chatStyles {
+	interaction.NerdGlyphs = config.NerdFontGlyphs
 	return chatStyles{
 		interaction: interaction,
 		userRail: lipgloss.NewStyle().
@@ -57,6 +58,29 @@ func makeChatStylesForInteraction(interaction ui.InteractionStyles) chatStyles {
 			PaddingLeft(1),
 		text:      interaction.Body,
 		mutedText: interaction.Muted,
+	}
+}
+
+func chatEmblem(nerd bool) string {
+	if nerd {
+		return ui.NerdSparkle
+	}
+	return "◆"
+}
+
+func chatAttachmentGlyph(kind string, nerd bool) string {
+	if !nerd {
+		return "◆"
+	}
+	switch kind {
+	case "image":
+		return ui.NerdImage
+	case "audio":
+		return ui.NerdAudio
+	case "video":
+		return ui.NerdVideo
+	default:
+		return ui.NerdAttach
 	}
 }
 
@@ -70,7 +94,7 @@ func renderChatBanner(width int) string {
 		}
 		meta += role
 	}
-	lines := []string{styles.interaction.Info.Render("◆") + " " + styles.interaction.Title.Render("mods chat")}
+	lines := []string{styles.interaction.Info.Render(chatEmblem(styles.interaction.NerdGlyphs)) + " " + styles.interaction.Title.Render("mods chat")}
 	if meta != "" {
 		lines = append(lines, ansi.Wrap(styles.interaction.Meta.Render(meta), width, ""))
 	}
@@ -133,7 +157,7 @@ func renderChatAssistant() {
 		return
 	}
 	styles := makeChatStyles()
-	_, _ = lipgloss.Fprintln(chatOutput, "\n"+styles.interaction.Info.Render("◆")+" "+styles.interaction.Title.Render("mods"))
+	_, _ = lipgloss.Fprintln(chatOutput, "\n"+styles.interaction.Info.Render(chatEmblem(styles.interaction.NerdGlyphs))+" "+styles.interaction.Title.Render("mods"))
 }
 
 func renderChatSaved(id string) {
@@ -422,7 +446,8 @@ func (m chatPromptModel) View() tea.View {
 	styles := makeChatStylesForInteraction(ui.MakeInteractionStyles(config.Theme, m.isDark, m.backgroundKnown))
 	body := m.textarea.View()
 	for _, a := range m.media {
-		body += "\n" + styles.interaction.Info.Render("◆") + " " + styles.interaction.Muted.Render(a.Source)
+		glyph := chatAttachmentGlyph(a.Kind, styles.interaction.NerdGlyphs)
+		body += "\n" + styles.interaction.Info.Render(glyph) + " " + styles.interaction.Muted.Render(a.Source)
 	}
 	if m.pasting {
 		body += "\n" + styles.interaction.Muted.Render("Reading clipboard…")

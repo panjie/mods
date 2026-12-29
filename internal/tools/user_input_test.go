@@ -142,7 +142,7 @@ func TestUserInputValidation(t *testing.T) {
 	}))
 	// select and multiselect accept multi-line questions (approval checklists).
 	require.NoError(t, validateUserInputRequest(UserInputRequest{
-		Question: "确认批准：\n#1 出差申请-马俊-2026-09-09 | 马俊 | 2026-09-09 08:30\n#2 费用报销-张三-2026-09-09 | 张三 | 2026-09-09 09:00",
+		Question: "确认批准：\n#1 出差申请-李四-2026-09-09 | 李四 | 2026-09-09 08:30\n#2 费用报销-张三-2026-09-09 | 张三 | 2026-09-09 09:00",
 		Kind:     "select",
 		Options:  []string{"确认批准", "取消"},
 	}))

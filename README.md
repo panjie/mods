@@ -151,10 +151,10 @@ settings are preserved:
 mods --settings 'default-api: openai'
 
 mods --settings 'apis:
-  fujitsu-google:
+  acme-google:
     api-type: google
-    base-url: https://abc.com
-    api-key-env: FUJITSU_GOOGLE_API_KEY
+    base-url: https://gateway.example.com
+    api-key-env: ACME_GOOGLE_API_KEY
     models:
       gemini-3.0-pro: {}'
 ```

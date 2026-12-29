@@ -659,7 +659,7 @@ func TestFormFocusedSecretPlaceholderAlignsWithUnfocusedTextValue(t *testing.T) 
 		resp: make(chan userInputResult, 1),
 	}})
 
-	for _, r := range "panjie" {
+	for _, r := range "alice" {
 		manager.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	manager.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
@@ -670,7 +670,7 @@ func TestFormFocusedSecretPlaceholderAlignsWithUnfocusedTextValue(t *testing.T) 
 	require.NotEmpty(t, usernameLine)
 	require.NotEmpty(t, passwordLine)
 
-	require.Equal(t, visualColumn(usernameLine, "panjie"), visualColumn(passwordLine, "Enter secret"))
+	require.Equal(t, visualColumn(usernameLine, "alice"), visualColumn(passwordLine, "Enter secret"))
 }
 
 func TestFormSelectFieldArrowKeysChangeValue(t *testing.T) {
@@ -1070,7 +1070,7 @@ func TestUserInputHeadlineClamped(t *testing.T) {
 }
 
 func TestUserInputMultiLineSelectRendersAllItems(t *testing.T) {
-	question := "确认批准：\n#1 出差申请-马俊-2026-09-09 | 马俊 | 2026-09-09 08:30\n#2 费用报销-张三-2026-09-09 | 张三 | 2026-09-09 09:00\n\n审批意见：同意"
+	question := "确认批准：\n#1 出差申请-李四-2026-09-09 | 李四 | 2026-09-09 08:30\n#2 费用报销-张三-2026-09-09 | 张三 | 2026-09-09 09:00\n\n审批意见：同意"
 	manager := newUserInputManager(&Config{})
 	manager.handleStartMsg(userInputStartMsg{item: userInputItem{
 		req: toolregistry.UserInputRequest{
@@ -1081,7 +1081,7 @@ func TestUserInputMultiLineSelectRendersAllItems(t *testing.T) {
 	}})
 	styles := makeStyles(true).Interaction
 	view := ansi.Strip(manager.render(120, styles))
-	require.Contains(t, view, "#1 出差申请-马俊-2026-09-09")
+	require.Contains(t, view, "#1 出差申请-李四-2026-09-09")
 	require.Contains(t, view, "#2 费用报销-张三-2026-09-09")
 	require.Contains(t, view, "审批意见：同意")
 }

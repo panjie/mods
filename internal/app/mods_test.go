@@ -1378,7 +1378,7 @@ func TestToolResultOutput(t *testing.T) {
 		m := newMods()
 		m.width = 48
 		stderr := captureStderr(t, func() {
-			require.Nil(t, m.toolResultOutputCmd("fs_delete_file", []byte(`{"path":"C:\\Users\\panjie\\Downloads\\Designer3_transparent_fine_clean_4x.png"}`), errors.New("execution denied by review")))
+			require.Nil(t, m.toolResultOutputCmd("fs_delete_file", []byte(`{"path":"C:\\Users\\alice\\Downloads\\sample_transparent_fine_clean_4x.png"}`), errors.New("execution denied by review")))
 		})
 		require.Contains(t, stderr, "✗ delete · execution denied by review")
 		require.NotContains(t, stderr, "Downloads")

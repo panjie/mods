@@ -155,7 +155,7 @@ func TestCollapsedActivityFoldsRunsAcrossInterleavedReads(t *testing.T) {
 		m.recordActivity(name, status, output, err)
 	}
 	record("shell_run", []byte(`{"command":"grep -rniE \"voice|speech\" ~/.config/hypr/"}`), "matches", nil)
-	record("fs_read_file", []byte(`{"path":"/home/panjie/.config/hypr/bindings.lua"}`), "bindings", nil)
+	record("fs_read_file", []byte(`{"path":"/home/alice/.config/hypr/bindings.lua"}`), "bindings", nil)
 	record("shell_run", []byte(`{"command":"grep -rn voxtype ~/.config/hypr/"}`), "voxtype bindings", nil)
 	record("shell_run", []byte(`{"command":"grep -rn voxtype ~/.config/voxtype/"}`), "voxtype config", nil)
 	record("shell_run", []byte(`{"command":"sed -n 1,30p /usr/share/omarchy/default/hypr/bindings/dictation.lua"}`), "", tools.ShellExitError{Code: 1})

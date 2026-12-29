@@ -1610,7 +1610,7 @@ func TestPowerShellRun(t *testing.T) {
 }
 
 func TestDecodeCommandOutputPrefersUTF8(t *testing.T) {
-	want := `[{"creator":"潘捷","receiveTime":"7-14","title":"差旅费报销申请"}]`
+	want := `[{"creator":"张三","receiveTime":"7-14","title":"差旅费报销申请"}]`
 	if got := decodeCommandOutput([]byte(want)); got != want {
 		t.Fatalf("decodeCommandOutput() = %q, want %q", got, want)
 	}

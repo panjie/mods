@@ -341,23 +341,23 @@ func TestChatFlagRegistered(t *testing.T) {
 
 func TestAskInfoOptionsOnlyIncludesAPIsWithConfiguredModels(t *testing.T) {
 	cfg := Config{PersistentConfig: PersistentConfig{
-		API:   "fujitsu-google",
+		API:   "acme-google",
 		Model: "gemini-3.5-flash",
 		APIs: APIs{
 			{Name: "openai"},
 			{Name: "google"},
-			{Name: "fujitsu-google", Models: map[string]Model{"gemini-3.5-flash": {}}},
+			{Name: "acme-google", Models: map[string]Model{"gemini-3.5-flash": {}}},
 			{Name: "custom", Models: map[string]Model{"custom-model": {}}},
 		},
 	}}
 
 	apis, models, foundModel := askInfoOptions(&cfg)
 
-	require.Equal(t, []string{"fujitsu-google", "custom"}, optionValues(apis))
-	require.Equal(t, []string{"gemini-3.5-flash"}, optionValues(models["fujitsu-google"]))
+	require.Equal(t, []string{"acme-google", "custom"}, optionValues(apis))
+	require.Equal(t, []string{"gemini-3.5-flash"}, optionValues(models["acme-google"]))
 	require.Equal(t, []string{"custom-model"}, optionValues(models["custom"]))
 	require.True(t, foundModel)
-	require.Equal(t, "fujitsu-google", cfg.API)
+	require.Equal(t, "acme-google", cfg.API)
 	require.Equal(t, "gemini-3.5-flash", cfg.Model)
 }
 

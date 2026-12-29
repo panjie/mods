@@ -68,8 +68,8 @@ func TestReviewBannerOmitsSessionRule(t *testing.T) {
 		scope:         testApprovalScope,
 		reviewItem: &toolReviewItem{
 			name:    "shell_run",
-			args:    []byte(`{"command":"rm -f /Users/panjie/temp/demo.gif"}`),
-			summary: "Risk: external mutation - affects /Users/panjie/temp",
+			args:    []byte(`{"command":"rm -f /Users/alice/temp/demo.gif"}`),
+			summary: "Risk: external mutation - affects /Users/alice/temp",
 		},
 	}
 	rendered := reviewer.renderBanner(120, makeStyles(true).Interaction)
@@ -100,8 +100,8 @@ func TestReviewBannerDoesNotOfferLegacyRule(t *testing.T) {
 		scope:         testApprovalScope,
 		reviewItem: &toolReviewItem{
 			name:    "fs_write_file",
-			args:    []byte(`{"path":"/Users/panjie/temp/out.txt","content":"x"}`),
-			summary: "Target: /Users/panjie/temp/out.txt - creates new file",
+			args:    []byte(`{"path":"/Users/alice/temp/out.txt","content":"x"}`),
+			summary: "Target: /Users/alice/temp/out.txt - creates new file",
 		},
 	}
 	rendered := reviewer.renderBanner(120, makeStyles(true).Interaction)

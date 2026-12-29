@@ -255,20 +255,20 @@ func TestMergeSettingsYAMLRecursivelyMergesMappings(t *testing.T) {
 	path := writeTestConfig(t, `# user config
 default-api: openai
 apis:
-  fujitsu-google:
+  acme-google:
     base-url: https://old.example.com  # keep this comment
-    api-key-env: FUJITSU_GOOGLE_API_KEY
+    api-key-env: ACME_GOOGLE_API_KEY
     models:
       existing-model: {}
 skills-dirs:
   - ./existing-skills
 `)
 
-	patch := []byte(`default-api: fujitsu-google
+	patch := []byte(`default-api: acme-google
 apis:
-  fujitsu-google:
+  acme-google:
     api-type: google
-    base-url: https://abc.com
+    base-url: https://gateway.example.com
     api-key: sk-abcde
     models:
       gemini-3.0-pro: {}
@@ -276,13 +276,13 @@ apis:
 	require.NoError(t, MergeSettingsYAML(path, patch))
 
 	m := loadAsMap(t, path)
-	require.Equal(t, "fujitsu-google", m["default-api"])
+	require.Equal(t, "acme-google", m["default-api"])
 	apis := m["apis"].(map[string]any)
-	provider := apis["fujitsu-google"].(map[string]any)
+	provider := apis["acme-google"].(map[string]any)
 	require.Equal(t, "google", provider["api-type"])
-	require.Equal(t, "https://abc.com", provider["base-url"])
+	require.Equal(t, "https://gateway.example.com", provider["base-url"])
 	require.Equal(t, "sk-abcde", provider["api-key"])
-	require.Equal(t, "FUJITSU_GOOGLE_API_KEY", provider["api-key-env"])
+	require.Equal(t, "ACME_GOOGLE_API_KEY", provider["api-key-env"])
 	models := provider["models"].(map[string]any)
 	require.Contains(t, models, "existing-model")
 	require.Contains(t, models, "gemini-3.0-pro")

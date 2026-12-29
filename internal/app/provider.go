@@ -2,9 +2,13 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/panjie/mods/internal/anthropic"
 	"github.com/panjie/mods/internal/chatgpt"
@@ -17,12 +21,66 @@ import (
 	"github.com/panjie/mods/internal/stream"
 )
 
-var exchangeCopilotToken = func(githubToken string) (string, error) {
-	tok, err := copilot.ExchangeCopilotToken(context.Background(), copilot.Client{}, githubToken)
+// exchangeCopilotToken is a test hook; when nil, production uses the
+// context- and proxy-aware cached token exchange.
+var exchangeCopilotToken func(githubToken string) (string, error)
+
+var exchangeCopilotTokenWithClient = func(ctx context.Context, httpClient *http.Client, githubToken string) (copilot.CopilotToken, error) {
+	client := copilot.Client{}
+	if httpClient != nil {
+		client.HTTPClient = httpClient
+	}
+	return copilot.ExchangeCopilotToken(ctx, client, githubToken)
+}
+
+var copilotTokenCache = struct {
+	mu      sync.Mutex
+	entries map[[32]byte]copilot.CopilotToken
+}{entries: map[[32]byte]copilot.CopilotToken{}}
+
+func getCopilotToken(ctx context.Context, httpClient *http.Client, githubToken string) (string, error) {
+	if exchangeCopilotToken != nil {
+		return exchangeCopilotToken(githubToken)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	key := sha256.Sum256([]byte(githubToken))
+	copilotTokenCache.mu.Lock()
+	if cached, ok := copilotTokenCache.entries[key]; ok && cached.Token != "" && time.Until(cached.ExpiresAt) > time.Minute {
+		copilotTokenCache.mu.Unlock()
+		return cached.Token, nil
+	}
+	copilotTokenCache.mu.Unlock()
+
+	tok, err := exchangeCopilotTokenWithClient(ctx, httpClient, githubToken)
 	if err != nil {
 		return "", err
 	}
+	copilotTokenCache.mu.Lock()
+	copilotTokenCache.entries[key] = tok
+	copilotTokenCache.mu.Unlock()
 	return tok.Token, nil
+}
+
+type copilotAuthTransport struct {
+	base        http.RoundTripper
+	githubToken string
+	authClient  *http.Client
+}
+
+func (t copilotAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	tok, err := getCopilotToken(req.Context(), t.authClient, t.githubToken)
+	if err != nil {
+		return nil, err
+	}
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+tok)
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(clone)
 }
 
 type providerConfigs struct {
@@ -137,7 +195,15 @@ func (m *Mods) buildProviderConfigs(mod Model, api API) (providerConfigs, error)
 		if err != nil {
 			return cfgs, modsError{Err: err, ReasonText: "GitHub Copilot authentication failed"}
 		}
-		copilotToken, err := exchangeCopilotToken(key)
+		var proxyTransport http.RoundTripper
+		if m.Config != nil && m.Config.HTTPProxy != "" {
+			proxyTransport, err = proxyTransportFor(m.Config.HTTPProxy)
+			if err != nil {
+				return cfgs, modsError{Err: err, ReasonText: "There was an error parsing your proxy URL."}
+			}
+		}
+		authClient := &http.Client{Timeout: 30 * time.Second, Transport: proxyTransport}
+		copilotToken, err := getCopilotToken(m.ctx, authClient, key)
 		if err != nil {
 			return cfgs, modsError{Err: err, ReasonText: "GitHub Copilot authentication failed"}
 		}
@@ -146,9 +212,18 @@ func (m *Mods) buildProviderConfigs(mod Model, api API) (providerConfigs, error)
 				ReasonText: fmt.Sprintf("GitHub Copilot model %s requires /v1/messages, which is not supported yet", mod.Name),
 			}
 		}
+		var httpClient *http.Client
+		if exchangeCopilotToken == nil {
+			httpClient = &http.Client{Transport: copilotAuthTransport{
+				base:        proxyTransport,
+				githubToken: key,
+				authClient:  authClient,
+			}}
+		}
 		cfgs.OpenAI = openai.Config{
 			AuthToken:       copilotToken,
 			BaseURL:         resolved.BaseURL,
+			HTTPClient:      httpClient,
 			UseResponses:    resolved.Endpoint == copilot.EndpointResponses,
 			ProviderProfile: openai.ProviderProfileOpenAI,
 			Headers:         copilot.Headers(),

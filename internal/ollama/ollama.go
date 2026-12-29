@@ -72,7 +72,11 @@ func (c *Client) requestRound(ctx context.Context, request proto.Request) stream
 
 		trackUsage: request.TrackUsage,
 	}
-	body := newChatRequest(request, c.config.Think)
+	var think any = c.config.Think
+	if request.DisableThinking {
+		think = nil
+	}
+	body := newChatRequest(request, think)
 	s.request = body
 	s.messages = request.Messages
 	start := func() {

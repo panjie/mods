@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"sync"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -78,13 +77,14 @@ func acquireSession(ctx context.Context, cfg *Config) (*ToolSession, func() erro
 		return nil, nil, err
 	}
 	key := sha256.Sum256(data)
-	if p.session != nil && (p.key != key || p.session.invalid.Load()) {
+	if p.session != nil && p.key != key {
 		_ = p.session.Close()
 		p.session = nil
 	}
 	if p.session != nil {
-		// Refresh schemas/annotations each turn, also checking transport health.
-		// A stale readOnlyHint must never survive a server-side tool change.
+		// Refresh schemas/annotations each turn, reconnecting only servers
+		// marked invalid or whose transport failed, so one failing server does
+		// not tear down healthy pooled sessions.
 		if err := p.session.refresh(ctx, cfg); err != nil {
 			_ = p.session.Close()
 			p.session = nil
@@ -122,21 +122,47 @@ func acquireSession(ctx context.Context, cfg *Config) (*ToolSession, func() erro
 }
 
 func (s *ToolSession) refresh(ctx context.Context, cfg *Config) error {
-	ctx, cancel := context.WithTimeout(ctx, cfg.MCPTimeout)
+	setupCtx, cancel := context.WithTimeout(ctx, cfg.MCPTimeout)
 	defer cancel()
 	var group errgroup.Group
 	for name, server := range s.servers {
+		name, server := name, server
 		group.Go(func() error {
 			server.mu.Lock()
 			defer server.mu.Unlock()
-			if server.client == nil {
-				return fmt.Errorf("MCP %s is closed", name)
+			needsReconnect := server.invalid.Swap(false) || server.client == nil
+			if !needsReconnect {
+				result, err := server.client.ListTools(setupCtx, mcp.ListToolsRequest{})
+				if err == nil {
+					server.tools = result.Tools
+					return nil
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				needsReconnect = true
 			}
-			result, err := server.client.ListTools(ctx, mcp.ListToolsRequest{})
+			if server.cancel != nil {
+				server.cancel()
+				server.cancel = nil
+			}
+			if server.client != nil {
+				_ = server.client.Close()
+				server.client = nil
+			}
+			lifetime := s.lifetimeCtx
+			if lifetime == nil {
+				lifetime = ctx
+			}
+			reconnected, err := connectServerSession(lifetime, setupCtx, name, server.config)
 			if err != nil {
+				server.invalid.Store(true)
 				return err
 			}
-			server.tools = result.Tools
+			server.client = reconnected.client
+			server.cancel = reconnected.cancel
+			server.tools = reconnected.tools
+			server.remoteOrigin = reconnected.remoteOrigin
 			return nil
 		})
 	}

@@ -44,15 +44,44 @@ func contextMessages(messages []proto.Message) []proto.Message {
 }
 
 func contextDigest(messages []proto.Message) string {
-	// JSON orders provider-data map keys deterministically. Thought signatures
-	// are excluded by Message's JSON contract, so hash them explicitly as well.
+	// JSON orders provider-data map keys deterministically. Hash raw media bytes
+	// directly with SHA-256 instead of Base64-marshaling multi-megabyte payloads
+	// into a temporary JSON buffer, and include ThoughtSignature explicitly.
+	type mediaDigest struct {
+		Kind       string
+		MimeType   string
+		Source     string
+		Audio      proto.AudioMetadata
+		Video      proto.VideoMetadata
+		DataSHA256 [32]byte
+	}
 	type record struct {
-		Message    proto.Message
-		Signatures []string
+		Role         string
+		Content      string
+		Media        []mediaDigest
+		ToolCalls    []proto.ToolCall
+		ProviderData map[string]json.RawMessage
+		Signatures   []string
 	}
 	rows := make([]record, len(messages))
 	for i, message := range messages {
-		rows[i].Message = message
+		rows[i].Role = message.Role
+		rows[i].Content = message.Content
+		rows[i].ToolCalls = message.ToolCalls
+		rows[i].ProviderData = message.ProviderData
+		if atts := message.Attachments(); len(atts) > 0 {
+			rows[i].Media = make([]mediaDigest, len(atts))
+			for j, a := range atts {
+				rows[i].Media[j] = mediaDigest{
+					Kind:       a.Kind,
+					MimeType:   a.MimeType,
+					Source:     a.Source,
+					Audio:      a.Audio,
+					Video:      a.Video,
+					DataSHA256: sha256.Sum256(a.Data),
+				}
+			}
+		}
 		for _, call := range message.ToolCalls {
 			rows[i].Signatures = append(rows[i].Signatures, call.Function.ThoughtSignature)
 		}

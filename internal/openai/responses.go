@@ -58,7 +58,7 @@ func (c *Client) requestResponses(ctx context.Context, request proto.Request) st
 	if request.ResponseFormat != nil && *request.ResponseFormat == "json" {
 		body.Text.Format.OfJSONObject = &shared.ResponseFormatJSONObjectParam{}
 	}
-	if hasEffort {
+	if hasEffort && !request.DisableThinking {
 		if profile == ProviderProfileDeepSeek {
 			effort, err = deepSeekReasoningEffort(effort)
 			if err != nil {
@@ -67,11 +67,11 @@ func (c *Client) requestResponses(ctx context.Context, request proto.Request) st
 		}
 		body.Reasoning.Effort = shared.ReasoningEffort(effort)
 	}
-	if c.config.ThinkTags && profile != ProviderProfileDeepSeek {
+	if c.config.ThinkTags && !request.DisableThinking && profile != ProviderProfileDeepSeek {
 		body.Reasoning.Summary = shared.ReasoningSummaryAuto
 	}
 
-	opts := responsesRequestOptions(c.config.ExtraParams, profile)
+	opts := responsesRequestOptions(c.config.ExtraParams, profile, request.DisableThinking)
 	if err := stream.ValidateMediaWireRequest(request.Messages, body); err != nil {
 		return stream.Failed(err, request.Messages)
 	}
@@ -117,9 +117,13 @@ func (c *Client) responsesReasoningEffort() (string, bool, error) {
 	return string(c.config.ReasoningEffort), true, nil
 }
 
-func responsesRequestOptions(extra map[string]any, profile ResponsesProfile) []option.RequestOption {
+func responsesRequestOptions(extra map[string]any, profile ResponsesProfile, disableThinking ...bool) []option.RequestOption {
+	noThink := len(disableThinking) > 0 && disableThinking[0]
 	opts := make([]option.RequestOption, 0, len(extra)*2)
 	flattenMap("", extra, func(key string, value any) {
+		if noThink && isThinkingExtraParam(key) {
+			return
+		}
 		if profile == ProviderProfileChatGPT {
 			// Only explicitly supported tuning can augment the subscription request.
 			if key != "reasoning.effort" && key != "reasoning.summary" && key != "text.verbosity" {
@@ -365,7 +369,7 @@ func (s *responseStream) Next() bool {
 		})
 		return false
 	}
-	msg, err := responseToProtoMessage(*s.terminal, s.roundContent.String(), s.profile)
+	msg, err := responseToProtoMessage(*s.terminal, s.roundContent.String(), s.profile, s.customInputs)
 	if err != nil {
 		s.requestErr = err
 		return false

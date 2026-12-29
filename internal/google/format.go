@@ -28,17 +28,43 @@ const (
 //   - proto.RoleTool becomes a user content with functionResponse parts, which
 //     is the generateContent wire shape for returning client-side tool results.
 func fromProtoMessages(input []proto.Message) (*Content, []Content) {
-	input = proto.NormalizeSystemMessages(input)
+	input = proto.MergeConsecutiveUserMessages(proto.NormalizeSystemMessages(input))
 	var sysParts []Part
 	contents := make([]Content, 0, len(input))
 
-	for _, in := range input {
+	for i := 0; i < len(input); i++ {
+		in := input[i]
 		switch in.Role {
 		case proto.RoleSystem:
 			if in.Content == "" {
 				continue
 			}
 			sysParts = append(sysParts, Part{Text: in.Content})
+		case proto.RoleTool:
+			// Parallel functionCall parts in one model turn must be answered in
+			// a single user Content with matching functionResponse parts.
+			c := Content{Role: geminiRoleUser}
+			for i < len(input) && input[i].Role == proto.RoleTool {
+				toolMsg := input[i]
+				for _, call := range toolMsg.ToolCalls {
+					key := "result"
+					if call.IsError {
+						key = "error"
+					}
+					c.Parts = append(c.Parts, Part{FunctionResponse: &FunctionResponse{
+						ID:   call.ID,
+						Name: call.Function.Name,
+						Response: map[string]any{
+							key: toolMsg.Content,
+						},
+					}})
+				}
+				i++
+			}
+			i--
+			if len(c.Parts) > 0 {
+				contents = append(contents, c)
+			}
 		default:
 			if c, ok := fromProtoMessageOK(in); ok {
 				contents = append(contents, c)

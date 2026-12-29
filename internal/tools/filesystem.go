@@ -392,14 +392,22 @@ func readByLines(path string, startLine, endLine int) (string, error) {
 }
 
 func searchFiles(ctx context.Context, root, path, query string, limit int) (string, error) {
+	if _, err := os.Stat(path); err != nil {
+		return "", err
+	}
 	var sb strings.Builder
 	matches := 0
-	err := filepath.WalkDir(path, func(path string, d fs.DirEntry, err error) error {
+	skipped := 0
+	err := filepath.WalkDir(path, func(current string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
 		if err != nil {
-			return err
+			if current == path {
+				return err
+			}
+			skipped++
+			return nil
 		}
 		if matches >= limit {
 			return fs.SkipAll
@@ -413,7 +421,8 @@ func searchFiles(ctx context.Context, root, path, query string, limit int) (stri
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			skipped++
+			return nil
 		}
 		// Skip symlinks and other non-regular files: os.Open below follows
 		// symlinks, which would let an in-cwd link read its target
@@ -425,9 +434,10 @@ func searchFiles(ctx context.Context, root, path, query string, limit int) (stri
 		if info.Size() > maxSearchFileBytes {
 			return nil
 		}
-		file, err := os.Open(path)
+		file, err := os.Open(current)
 		if err != nil {
-			return err
+			skipped++
+			return nil
 		}
 		defer file.Close() //nolint:errcheck
 		reader := bufio.NewReader(file)
@@ -444,7 +454,7 @@ func searchFiles(ctx context.Context, root, path, query string, limit int) (stri
 				}
 				line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 				if strings.Contains(line, query) {
-					sb.WriteString(fmt.Sprintf("%s:%d:%s\n", displayPath(root, path), lineNo, line))
+					sb.WriteString(fmt.Sprintf("%s:%d:%s\n", displayPath(root, current), lineNo, line))
 					matches++
 					if matches >= limit {
 						return fs.SkipAll
@@ -455,7 +465,8 @@ func searchFiles(ctx context.Context, root, path, query string, limit int) (stri
 				break
 			}
 			if readErr != nil {
-				return readErr
+				skipped++
+				return nil
 			}
 		}
 		return nil
@@ -464,7 +475,13 @@ func searchFiles(ctx context.Context, root, path, query string, limit int) (stri
 		return "", err
 	}
 	if matches == 0 {
+		if skipped > 0 {
+			return fmt.Sprintf("No matches found\n[Skipped %d unreadable path(s).]", skipped), nil
+		}
 		return "No matches found", nil
+	}
+	if skipped > 0 {
+		sb.WriteString(fmt.Sprintf("[Skipped %d unreadable path(s).]\n", skipped))
 	}
 	return strings.TrimRight(sb.String(), "\n"), nil
 }

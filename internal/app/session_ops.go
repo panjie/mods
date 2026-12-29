@@ -28,7 +28,7 @@ func (m *Mods) findSessionDetails() tea.Cmd {
 			}
 			if found != nil {
 				readID = found.ID
-				if m.Config.Continue != "" {
+				if continueLast && found.Title != "" {
 					title = found.Title
 				}
 			}

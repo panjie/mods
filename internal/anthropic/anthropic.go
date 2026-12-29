@@ -58,54 +58,62 @@ func (c *Client) requestRound(ctx context.Context, request proto.Request) stream
 		body.MaxTokens = 4096
 	}
 
-	thinkingActive := c.config.ThinkingActive ||
+	thinkingActive := !request.DisableThinking && (c.config.ThinkingActive ||
 		c.config.ThinkingType == "adaptive" ||
-		c.config.ThinkingType == "enabled"
+		c.config.ThinkingType == "enabled")
 	if request.Temperature != nil && !thinkingActive {
 		body.Temperature = anthropic.Float(*request.Temperature)
 	}
 
-	switch c.config.ThinkingType {
-	case "":
-	case "adaptive":
-		adaptive := anthropic.NewThinkingConfigAdaptiveParam()
-		body.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
-	case "disabled":
-		disabled := anthropic.NewThinkingConfigDisabledParam()
-		body.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &disabled}
-	case "enabled":
-		if c.config.ThinkingBudget < 1024 {
+	if !request.DisableThinking {
+		switch c.config.ThinkingType {
+		case "":
+			if !explicitMaxTokens && c.config.ThinkingActive {
+				body.MaxTokens = max(body.MaxTokens, 16384)
+			}
+		case "adaptive":
+			if !explicitMaxTokens {
+				body.MaxTokens = max(body.MaxTokens, 16384)
+			}
+			adaptive := anthropic.NewThinkingConfigAdaptiveParam()
+			body.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
+		case "disabled":
+			disabled := anthropic.NewThinkingConfigDisabledParam()
+			body.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &disabled}
+		case "enabled":
+			if c.config.ThinkingBudget < 1024 {
+				return &Stream{
+					requestErr: fmt.Errorf(
+						"anthropic thinking-budget must be at least 1024 tokens, got %d",
+						c.config.ThinkingBudget,
+					),
+					messages: request.Messages,
+				}
+			}
+			if explicitMaxTokens && body.MaxTokens <= int64(c.config.ThinkingBudget) {
+				return &Stream{
+					requestErr: fmt.Errorf(
+						"anthropic output token budget (%d) must be greater than thinking-budget (%d)",
+						body.MaxTokens,
+						c.config.ThinkingBudget,
+					),
+					messages: request.Messages,
+				}
+			}
+			if !explicitMaxTokens {
+				body.MaxTokens = max(body.MaxTokens, int64(c.config.ThinkingBudget)+4096)
+			}
+			body.Thinking = anthropic.ThinkingConfigParamOfEnabled(int64(c.config.ThinkingBudget))
+		default:
 			return &Stream{
-				requestErr: fmt.Errorf(
-					"anthropic thinking-budget must be at least 1024 tokens, got %d",
-					c.config.ThinkingBudget,
-				),
-				messages: request.Messages,
+				requestErr: fmt.Errorf("unsupported Anthropic thinking-type %q", c.config.ThinkingType),
+				messages:   request.Messages,
 			}
 		}
-		if explicitMaxTokens && body.MaxTokens <= int64(c.config.ThinkingBudget) {
-			return &Stream{
-				requestErr: fmt.Errorf(
-					"anthropic output token budget (%d) must be greater than thinking-budget (%d)",
-					body.MaxTokens,
-					c.config.ThinkingBudget,
-				),
-				messages: request.Messages,
-			}
-		}
-		if !explicitMaxTokens {
-			body.MaxTokens = max(body.MaxTokens, int64(c.config.ThinkingBudget)+4096)
-		}
-		body.Thinking = anthropic.ThinkingConfigParamOfEnabled(int64(c.config.ThinkingBudget))
-	default:
-		return &Stream{
-			requestErr: fmt.Errorf("unsupported Anthropic thinking-type %q", c.config.ThinkingType),
-			messages:   request.Messages,
-		}
-	}
 
-	if c.config.ReasoningEffort != "" {
-		body.OutputConfig.Effort = anthropic.OutputConfigEffort(c.config.ReasoningEffort)
+		if c.config.ReasoningEffort != "" {
+			body.OutputConfig.Effort = anthropic.OutputConfigEffort(c.config.ReasoningEffort)
+		}
 	}
 
 	if err := stream.ValidateMediaWireRequest(request.Messages, body); err != nil {
@@ -270,6 +278,18 @@ func (s *Stream) Next() bool {
 	s.done = true
 	if s.trackUsage {
 		s.usage.Add(tokenUsageFromMessage(s.message))
+	}
+	if err := s.stream.Err(); err != nil {
+		s.requestErr = err
+		return false
+	}
+	if s.message.StopReason == "" {
+		s.requestErr = fmt.Errorf("Anthropic stream ended without a stop reason")
+		return false
+	}
+	if s.message.StopReason == anthropic.StopReasonMaxTokens {
+		s.requestErr = fmt.Errorf("Anthropic response incomplete: %s", s.message.StopReason)
+		return false
 	}
 	s.request.Messages = append(s.request.Messages, s.message.ToParam())
 	message, err := toProtoMessage(s.message)

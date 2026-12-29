@@ -73,8 +73,11 @@ func (m *Mods) restoreCompletionOutput() {
 	m.toolResultBlocks = maps.Clone(c.toolResultBlocks)
 	m.displayBlockSeq = c.displayBlockSeq
 	m.renderDirty = true
+	m.thoughtBuilder.Reset()
+	m.thoughtBuilder.WriteString(c.thought)
 	m.Thought = c.thought
 	m.thoughtFlushed = c.thoughtFlushed
+	m.invalidateRenderCache()
 	m.responseOutputStarted = c.responseOutputStarted
 	m.responseBoundaryPending = c.responseBoundaryPending
 }

@@ -58,13 +58,13 @@ func (m *Mods) startCompletionCmd(content string) tea.Cmd {
 	m.thinkActive = false
 	m.responseOutputStarted = false
 	m.responseBoundaryPending = false
-	m.Thought = ""
-	m.thoughtFlushed = false
+	m.resetRoundThought()
 	m.outputBuilder.Reset()
 	m.Output = ""
 	m.displayOutputBuilder.Reset()
 	m.displayOutput = ""
 	m.glamOutput = ""
+	m.invalidateRenderCache()
 	if m.retries > 0 && m.retryCheckpoint != nil {
 		m.restoreCompletionOutput()
 	} else {

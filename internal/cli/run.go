@@ -204,7 +204,7 @@ func printSkillsDirs(dirs []string) {
 
 // dispatchTurnResult validates and prints the result of a real model turn.
 func dispatchTurnResult(mods *Mods) error {
-	if mods.Input == "" && isNoArgs() {
+	if mods.Input == "" && !mods.HasMediaInput() && isNoArgs() {
 		return modsError{
 			ReasonText: "You haven't provided any prompt input.",
 			Err: newUserErrorf(

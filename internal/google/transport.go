@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -51,7 +52,7 @@ func isTransportError(err error) bool {
 	return errors.As(err, &networkErr)
 }
 
-func newHTTPClientWithIPv4Fallback() *http.Client {
+var sharedGoogleHTTPClient = sync.OnceValue(func() *http.Client {
 	primary := http.DefaultTransport
 	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
 	if defaultTransport, ok := primary.(*http.Transport); ok {
@@ -65,4 +66,8 @@ func newHTTPClientWithIPv4Fallback() *http.Client {
 		primary:  primary,
 		fallback: transport,
 	}}
+})
+
+func newHTTPClientWithIPv4Fallback() *http.Client {
+	return sharedGoogleHTTPClient()
 }

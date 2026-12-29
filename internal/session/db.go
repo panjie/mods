@@ -1,7 +1,10 @@
 package session
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,7 +78,12 @@ func MigrateDefaultStorage(sessionDir string) error {
 
 // schemaVersion advances whenever the on-disk schema changes. Version zero
 // identifies databases written before versioned migrations were introduced.
-const schemaVersion = 2
+const schemaVersion = 3
+
+const (
+	sessionBlobThreshold = 4096
+	sessionBlobPrefix    = "\x00mods-blob:"
+)
 
 func Open(ds string) (*DB, error) {
 	db, err := sqlx.Open("sqlite", ds)
@@ -98,6 +106,12 @@ func Open(ds string) (*DB, error) {
 		)
 	}
 	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		return nil, fmt.Errorf("could not set busy timeout: %w", err)
+	}
+	if ds != ":memory:" && !strings.Contains(ds, "mode=memory") && !strings.Contains(ds, "mode=ro") {
+		_, _ = db.Exec(`PRAGMA journal_mode = WAL`)
+	}
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
 		return nil, fmt.Errorf("could not enable foreign keys: %w", err)
 	}
@@ -238,6 +252,19 @@ func Open(ds string) (*DB, error) {
 		snapshot BLOB NOT NULL
 	)`); err != nil {
 		return nil, fmt.Errorf("migrate context summaries: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS session_blobs (
+		sha256 TEXT PRIMARY KEY,
+		data BLOB NOT NULL
+	)`); err != nil {
+		return nil, fmt.Errorf("migrate session blobs: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS session_blob_refs (
+		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		sha256 TEXT NOT NULL,
+		PRIMARY KEY (session_id, sha256)
+	)`); err != nil {
+		return nil, fmt.Errorf("migrate session blob refs: %w", err)
 	}
 	// Record success last: failed/partial migrations retain their old version and
 	// retry the existing idempotent, column-guarded migration path next time.
@@ -553,7 +580,8 @@ func (c *DB) SaveSession(
 	rules []approval.Rule,
 	summaries ...*ContextSummary,
 ) error {
-	encoded, err := encodeSession(messages)
+	compactedMsgs, blobs := externalizeSessionBlobs(messages)
+	encoded, err := encodeSession(compactedMsgs)
 	if err != nil {
 		return err
 	}
@@ -572,6 +600,23 @@ func (c *DB) SaveSession(
 		ON CONFLICT(session_id) DO UPDATE SET messages = excluded.messages
 	`), id, encoded); err != nil {
 		return fmt.Errorf("SaveSession messages: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM session_blob_refs WHERE session_id = ?`, id); err != nil {
+		return fmt.Errorf("SaveSession blob refs: %w", err)
+	}
+	for hash, data := range blobs {
+		var exists int
+		if err := tx.Get(&exists, `SELECT count(*) FROM session_blobs WHERE sha256 = ?`, hash); err != nil {
+			return fmt.Errorf("SaveSession check blob: %w", err)
+		}
+		if exists == 0 {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO session_blobs (sha256, data) VALUES (?, ?)`, hash, data); err != nil {
+				return fmt.Errorf("SaveSession blob: %w", err)
+			}
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO session_blob_refs (session_id, sha256) VALUES (?, ?)`, id, hash); err != nil {
+			return fmt.Errorf("SaveSession blob ref: %w", err)
+		}
 	}
 	if _, err := tx.Exec(tx.Rebind(`
 		DELETE FROM approval_rules WHERE session_id = ?
@@ -625,6 +670,107 @@ func (c *DB) ReadMessages(id string, messages *[]proto.Message) error {
 	}
 	if err := decodeSessionBytes(encoded, messages); err != nil {
 		return fmt.Errorf("ReadMessages: %w", err)
+	}
+	if err := c.hydrateSessionBlobs(*messages); err != nil {
+		return fmt.Errorf("ReadMessages: %w", err)
+	}
+	return nil
+}
+
+func externalizeSessionBlobs(messages []proto.Message) ([]proto.Message, map[string][]byte) {
+	hasLarge := false
+	for _, msg := range messages {
+		for _, a := range msg.Media {
+			if len(a.Data) >= sessionBlobThreshold {
+				hasLarge = true
+				break
+			}
+		}
+		if hasLarge {
+			break
+		}
+		for _, img := range msg.Images {
+			if len(img.Data) >= sessionBlobThreshold {
+				hasLarge = true
+				break
+			}
+		}
+		if hasLarge {
+			break
+		}
+	}
+	if !hasLarge {
+		return messages, nil
+	}
+	out := make([]proto.Message, len(messages))
+	blobs := map[string][]byte{}
+	ref := func(data []byte) []byte {
+		sum := sha256.Sum256(data)
+		hash := hex.EncodeToString(sum[:])
+		if _, ok := blobs[hash]; !ok {
+			blobs[hash] = data
+		}
+		return []byte(sessionBlobPrefix + hash)
+	}
+	for i, msg := range messages {
+		out[i] = msg
+		if len(msg.Media) > 0 {
+			media := make([]proto.MediaAttachment, len(msg.Media))
+			copy(media, msg.Media)
+			for j := range media {
+				if len(media[j].Data) >= sessionBlobThreshold {
+					media[j].Data = ref(media[j].Data)
+				}
+			}
+			out[i].Media = media
+		}
+		if len(msg.Images) > 0 {
+			imgs := make([]proto.Image, len(msg.Images))
+			copy(imgs, msg.Images)
+			for j := range imgs {
+				if len(imgs[j].Data) >= sessionBlobThreshold {
+					imgs[j].Data = ref(imgs[j].Data)
+				}
+			}
+			out[i].Images = imgs
+		}
+	}
+	return out, blobs
+}
+
+func (c *DB) hydrateSessionBlobs(messages []proto.Message) error {
+	prefix := []byte(sessionBlobPrefix)
+	cache := map[string][]byte{}
+	load := func(data []byte) ([]byte, error) {
+		if len(data) != len(prefix)+64 || !bytes.HasPrefix(data, prefix) {
+			return data, nil
+		}
+		hash := string(data[len(prefix):])
+		if cached, ok := cache[hash]; ok {
+			return append([]byte(nil), cached...), nil
+		}
+		var blob []byte
+		if err := c.db.Get(&blob, `SELECT data FROM session_blobs WHERE sha256 = ?`, hash); err != nil {
+			return nil, fmt.Errorf("read session blob %s: %w", hash[:min(12, len(hash))], err)
+		}
+		cache[hash] = blob
+		return append([]byte(nil), blob...), nil
+	}
+	for i := range messages {
+		for j := range messages[i].Media {
+			loaded, err := load(messages[i].Media[j].Data)
+			if err != nil {
+				return err
+			}
+			messages[i].Media[j].Data = loaded
+		}
+		for j := range messages[i].Images {
+			loaded, err := load(messages[i].Images[j].Data)
+			if err != nil {
+				return err
+			}
+			messages[i].Images[j].Data = loaded
+		}
 	}
 	return nil
 }
@@ -705,6 +851,12 @@ func (c *DB) Delete(id string) error {
 		  id = ?
 	`), id); err != nil {
 		return fmt.Errorf("Delete: %w", err)
+	}
+	if _, err := tx.Exec(`
+		DELETE FROM session_blobs
+		WHERE sha256 NOT IN (SELECT sha256 FROM session_blob_refs)
+	`); err != nil {
+		return fmt.Errorf("Delete orphan blobs: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("Delete commit: %w", err)
@@ -864,6 +1016,22 @@ func (c *DB) findByExactTitle(result *[]Session, in string) error {
 	return nil
 }
 
+func escapeSQLiteGlob(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '*', '?', '[':
+			sb.WriteByte('[')
+			sb.WriteByte(s[i])
+			sb.WriteByte(']')
+		default:
+			sb.WriteByte(s[i])
+		}
+	}
+	return sb.String()
+}
+
 func (c *DB) findByIDOrTitle(result *[]Session, in string) error {
 	if err := c.db.Select(result, c.db.Rebind(`
 		SELECT
@@ -871,9 +1039,9 @@ func (c *DB) findByIDOrTitle(result *[]Session, in string) error {
 		FROM
 		  sessions
 		WHERE
-		  id glob ?
+		  substr(id, 1, length(?)) = ?
 		  OR title = ?
-	`), in+"*", in); err != nil {
+	`), in, in, in); err != nil {
 		return fmt.Errorf("findByIDOrTitle: %w", err)
 	}
 	return nil
@@ -881,6 +1049,7 @@ func (c *DB) findByIDOrTitle(result *[]Session, in string) error {
 
 func (c *DB) Completions(in string) ([]string, error) {
 	var result []string
+	escapedTitle := escapeSQLiteGlob(in) + "*"
 	if err := c.db.Select(&result, c.db.Rebind(`
 		SELECT
 		  printf (
@@ -895,7 +1064,7 @@ func (c *DB) Completions(in string) ([]string, error) {
 		FROM
 		  sessions
 		WHERE
-		  id glob ?
+		  substr(id, 1, length(?)) = ?
 		UNION
 		SELECT
 		  printf ("%s%c%s", title, char(9), substr (id, 1, ?))
@@ -903,7 +1072,7 @@ func (c *DB) Completions(in string) ([]string, error) {
 		  sessions
 		WHERE
 		  title glob ?
-	`), in, ShortIDLength, ShortIDLength, in+"*", ShortIDLength, in+"*"); err != nil {
+	`), in, ShortIDLength, ShortIDLength, in, in, ShortIDLength, escapedTitle); err != nil {
 		return result, fmt.Errorf("Completions: %w", err)
 	}
 	return result, nil

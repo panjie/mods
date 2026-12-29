@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/panjie/mods/internal/proto"
 	"github.com/panjie/mods/internal/stream"
@@ -224,20 +225,22 @@ func (c *Client) requestRound(ctx context.Context, request proto.Request) stream
 		body.GenerationConfig.MaxOutputTokens = uint(*request.MaxTokens) //nolint:gosec
 	}
 
-	if c.config.ThinkingLevel != "" {
-		body.GenerationConfig.ThinkingConfig = &ThinkingConfig{
-			ThinkingLevel:   c.config.ThinkingLevel,
-			IncludeThoughts: c.config.IncludeThoughts,
+	if !request.DisableThinking {
+		if c.config.ThinkingLevel != "" {
+			body.GenerationConfig.ThinkingConfig = &ThinkingConfig{
+				ThinkingLevel:   c.config.ThinkingLevel,
+				IncludeThoughts: c.config.IncludeThoughts,
+			}
+		} else if c.config.ThinkingBudget != 0 || c.config.ThinkingBudgetExplicit {
+			body.GenerationConfig.ThinkingConfig = &ThinkingConfig{
+				ThinkingBudget:  c.config.ThinkingBudget,
+				IncludeThoughts: c.config.IncludeThoughts,
+			}
+		} else if c.config.IncludeThoughts {
+			// Omitting level/budget preserves the model's native default while still
+			// requesting the thought summaries that mods displays for -t.
+			body.GenerationConfig.ThinkingConfig = &ThinkingConfig{IncludeThoughts: true}
 		}
-	} else if c.config.ThinkingBudget != 0 || c.config.ThinkingBudgetExplicit {
-		body.GenerationConfig.ThinkingConfig = &ThinkingConfig{
-			ThinkingBudget:  c.config.ThinkingBudget,
-			IncludeThoughts: c.config.IncludeThoughts,
-		}
-	} else if c.config.IncludeThoughts {
-		// Omitting level/budget preserves the model's native default while still
-		// requesting the thought summaries that mods displays for -t.
-		body.GenerationConfig.ThinkingConfig = &ThinkingConfig{IncludeThoughts: true}
 	}
 
 	req, err := c.newRequest(ctx, http.MethodPost, c.config.BaseURL, withBody(body))
@@ -331,14 +334,16 @@ type TokenUsageMetadata struct {
 
 // Stream struct represents a stream of messages from the Google API.
 type Stream struct {
-	isFinished bool
+	isFinished   bool
+	eofAfterLine bool
 
-	reader      *bufio.Reader
-	response    *http.Response
-	err         error
-	unmarshaler Unmarshaler
-	message     proto.Message
-	messages    []proto.Message
+	reader         *bufio.Reader
+	response       *http.Response
+	err            error
+	unmarshaler    Unmarshaler
+	message        proto.Message
+	contentBuilder strings.Builder
+	messages       []proto.Message
 
 	callSeq    int
 	trackUsage bool
@@ -389,14 +394,24 @@ func (s *Stream) Current() (proto.Chunk, error) {
 	)
 
 	for {
+		if s.eofAfterLine {
+			s.isFinished = true
+			s.finishUsageRound()
+			return proto.Chunk{}, stream.ErrNoContent
+		}
 		rawLine, readErr := s.reader.ReadBytes('\n')
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
-				s.isFinished = true
-				s.finishUsageRound()
-				return proto.Chunk{}, stream.ErrNoContent // signals end of stream, not a real error
+				if len(bytes.TrimSpace(rawLine)) == 0 {
+					s.isFinished = true
+					s.finishUsageRound()
+					return proto.Chunk{}, stream.ErrNoContent // signals end of stream, not a real error
+				}
+				// Parse the final non-empty SSE line even when the stream ends without a trailing newline.
+				s.eofAfterLine = true
+			} else {
+				return proto.Chunk{}, fmt.Errorf("googleStreamReader.processLines: %w", readErr)
 			}
-			return proto.Chunk{}, fmt.Errorf("googleStreamReader.processLines: %w", readErr)
 		}
 
 		noSpaceLine := bytes.TrimSpace(rawLine)
@@ -474,10 +489,13 @@ func (s *Stream) Current() (proto.Chunk, error) {
 		}
 		// Persist only the user-facing answer for replay in subsequent turns;
 		// internal reasoning must not contaminate Messages() history.
-		if text != "" && s.message.Role == "" {
-			s.message.Role = proto.RoleAssistant
+		if text != "" {
+			if s.message.Role == "" {
+				s.message.Role = proto.RoleAssistant
+			}
+			s.contentBuilder.WriteString(text)
+			s.message.Content = s.contentBuilder.String()
 		}
-		s.message.Content += text
 
 		return proto.Chunk{Content: text, Thought: thought}, nil
 	}

@@ -3,14 +3,47 @@ package media
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"sync"
 
 	audioutil "github.com/panjie/mods/internal/audio"
 	imageutil "github.com/panjie/mods/internal/image"
 	"github.com/panjie/mods/internal/proto"
 	videoutil "github.com/panjie/mods/internal/video"
 )
+
+type validatedMediaKey struct {
+	digest   [32]byte
+	kind     string
+	mimeType string
+	audio    proto.AudioMetadata
+	video    proto.VideoMetadata
+}
+
+const maxValidatedMediaCache = 256
+
+var validatedMediaCache = struct {
+	mu      sync.Mutex
+	entries map[validatedMediaKey]struct{}
+}{entries: map[validatedMediaKey]struct{}{}}
+
+func isMediaValidated(key validatedMediaKey) bool {
+	validatedMediaCache.mu.Lock()
+	_, ok := validatedMediaCache.entries[key]
+	validatedMediaCache.mu.Unlock()
+	return ok
+}
+
+func markMediaValidated(key validatedMediaKey) {
+	validatedMediaCache.mu.Lock()
+	if len(validatedMediaCache.entries) >= maxValidatedMediaCache {
+		clear(validatedMediaCache.entries)
+	}
+	validatedMediaCache.entries[key] = struct{}{}
+	validatedMediaCache.mu.Unlock()
+}
 
 type Usage struct {
 	Bytes, Images                         int
@@ -51,20 +84,38 @@ func Validate(messages []proto.Message) error {
 			switch a.Kind {
 			case "image":
 			case "audio":
-				parsed, err := audioutil.Parse(a.Data)
-				if err != nil {
-					return err
+				key := validatedMediaKey{
+					digest:   sha256.Sum256(a.Data),
+					kind:     a.Kind,
+					mimeType: a.MimeType,
+					audio:    a.Audio,
 				}
-				if parsed.Audio != a.Audio || parsed.MimeType != a.MimeType {
-					return fmt.Errorf("audio metadata does not match saved bytes")
+				if !isMediaValidated(key) {
+					parsed, err := audioutil.Parse(a.Data)
+					if err != nil {
+						return err
+					}
+					if parsed.Audio != a.Audio || parsed.MimeType != a.MimeType {
+						return fmt.Errorf("audio metadata does not match saved bytes")
+					}
+					markMediaValidated(key)
 				}
 			case "video":
-				parsed, err := videoutil.Parse(context.Background(), a.Data)
-				if err != nil {
-					return err
+				key := validatedMediaKey{
+					digest:   sha256.Sum256(a.Data),
+					kind:     a.Kind,
+					mimeType: a.MimeType,
+					video:    a.Video,
 				}
-				if parsed.Video != a.Video || parsed.MimeType != a.MimeType {
-					return fmt.Errorf("video metadata does not match saved bytes")
+				if !isMediaValidated(key) {
+					parsed, err := videoutil.Parse(context.Background(), a.Data)
+					if err != nil {
+						return err
+					}
+					if parsed.Video != a.Video || parsed.MimeType != a.MimeType {
+						return fmt.Errorf("video metadata does not match saved bytes")
+					}
+					markMediaValidated(key)
 				}
 			default:
 				return fmt.Errorf("unsupported media kind %q", a.Kind)

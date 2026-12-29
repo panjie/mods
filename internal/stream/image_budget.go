@@ -2,16 +2,34 @@ package stream
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 
 	"github.com/panjie/mods/internal/media"
 	"github.com/panjie/mods/internal/proto"
 )
 
+const maxMediaWireRequestBytes = 40 * 1024 * 1024
+
+var errMediaWireBudgetExceeded = errors.New("media request exceeds 40 MiB wire budget; media search is incomplete")
+
+type limitedCountingWriter struct {
+	limit int
+	n     int
+}
+
+func (w *limitedCountingWriter) Write(p []byte) (int, error) {
+	w.n += len(p)
+	if w.n > w.limit {
+		return 0, errMediaWireBudgetExceeded
+	}
+	return len(p), nil
+}
+
 // ValidateMedia bounds cumulative media, including replayed conversation data.
 func ValidateMedia(messages []proto.Message) error { return media.Validate(messages) }
 
-// ValidateMediaWireRequest reserves headroom under provider request limits.
+// ValidateMediaWireRequest reserves headroom under provider request limits
+// without allocating a full marshaled copy of the request payload.
 func ValidateMediaWireRequest(messages []proto.Message, request any) error {
 	if err := ValidateMedia(messages); err != nil {
 		return err
@@ -26,12 +44,16 @@ func ValidateMediaWireRequest(messages []proto.Message, request any) error {
 	if !hasMedia {
 		return nil
 	}
-	data, err := json.Marshal(request)
-	if err != nil {
+	// json.Encoder appends one trailing newline; allow 1 byte for it.
+	counter := &limitedCountingWriter{limit: maxMediaWireRequestBytes + 1}
+	if err := json.NewEncoder(counter).Encode(request); err != nil {
+		if errors.Is(err, errMediaWireBudgetExceeded) {
+			return errMediaWireBudgetExceeded
+		}
 		return err
 	}
-	if len(data) > 40*1024*1024 {
-		return fmt.Errorf("media request exceeds 40 MiB wire budget; media search is incomplete")
+	if counter.n-1 > maxMediaWireRequestBytes {
+		return errMediaWireBudgetExceeded
 	}
 	return nil
 }

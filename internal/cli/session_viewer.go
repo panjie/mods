@@ -101,21 +101,38 @@ func readableMessageContent(msg proto.Message) string {
 	if content := plainTranscriptContent(proto.TranscriptContent(msg)); content != "" {
 		parts = append(parts, content)
 	}
-	if len(msg.ImageAttachments()) > 0 {
-		var images strings.Builder
-		images.WriteString("images (" + stringInt(len(msg.ImageAttachments())) + "):")
-		for i, img := range msg.ImageAttachments() {
-			mime := img.MimeType
+	var images, audios, videos []proto.MediaAttachment
+	for _, att := range msg.Attachments() {
+		switch att.Kind {
+		case "audio":
+			audios = append(audios, att)
+		case "video":
+			videos = append(videos, att)
+		default:
+			images = append(images, att)
+		}
+	}
+	appendMediaGroup := func(label string, items []proto.MediaAttachment) {
+		if len(items) == 0 {
+			return
+		}
+		var sb strings.Builder
+		sb.WriteString(label + " (" + stringInt(len(items)) + "):")
+		for i, att := range items {
+			mime := att.MimeType
 			if mime == "" {
 				mime = "unknown"
 			}
-			images.WriteString("\n- " + stringInt(i+1) + ": " + mime + ", " + stringInt(len(img.Data)) + " bytes (not displayed)")
-			if img.Source != "" {
-				images.WriteString("\n  source: " + img.Source)
+			sb.WriteString("\n- " + stringInt(i+1) + ": " + mime + ", " + stringInt(len(att.Data)) + " bytes (not displayed)")
+			if att.Source != "" {
+				sb.WriteString("\n  source: " + att.Source)
 			}
 		}
-		parts = append(parts, plainTranscriptContent(images.String()))
+		parts = append(parts, plainTranscriptContent(sb.String()))
 	}
+	appendMediaGroup("images", images)
+	appendMediaGroup("audio", audios)
+	appendMediaGroup("video", videos)
 	internalFields := len(msg.ProviderData)
 	for _, call := range msg.ToolCalls {
 		if call.Function.ThoughtSignature != "" {

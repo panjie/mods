@@ -2,6 +2,7 @@
 package audio
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -9,6 +10,12 @@ import (
 
 	"github.com/panjie/mods/internal/proto"
 )
+
+// ksDataFormatSubtypePCM is KSDATAFORMAT_SUBTYPE_PCM in WAVE_FORMAT_EXTENSIBLE.
+var ksDataFormatSubtypePCM = []byte{
+	0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+	0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+}
 
 const MaxBytes = 6 * 1024 * 1024
 const MaxDurationMillis int64 = 10 * 60 * 1000
@@ -72,24 +79,38 @@ func parseWAV(b []byte) (proto.AudioMetadata, error) {
 	m := proto.AudioMetadata{Container: "wav", Codec: "pcm"}
 	bad := func() (proto.AudioMetadata, error) { return m, fmt.Errorf("invalid or unsupported PCM WAV") }
 	end := int64(binary.LittleEndian.Uint32(b[4:8])) + 8
-	if end != int64(len(b)) {
+	if end > int64(len(b)) || (end < int64(len(b)) && !(end == int64(len(b))-1 && b[len(b)-1] == 0)) {
 		return bad()
 	}
+	limit := int(end)
 	align, rate, size := 0, 0, 0
 	foundFmt, foundData := false, false
-	for p := 12; p < len(b); {
-		if p+8 > len(b) {
+	for p := 12; p < limit; {
+		if p+8 > limit {
 			return bad()
 		}
 		n := int64(binary.LittleEndian.Uint32(b[p+4 : p+8]))
 		start := p + 8
-		if n > int64(len(b)-start) {
+		if n > int64(limit-start) {
 			return bad()
 		}
 		chunk := b[start : start+int(n)]
 		switch string(b[p : p+4]) {
 		case "fmt ":
-			if foundFmt || len(chunk) < 16 || binary.LittleEndian.Uint16(chunk[:2]) != 1 {
+			if foundFmt || len(chunk) < 16 {
+				return bad()
+			}
+			formatTag := binary.LittleEndian.Uint16(chunk[:2])
+			switch formatTag {
+			case 1:
+				// Standard WAVE_FORMAT_PCM.
+			case 0xFFFE:
+				// WAVE_FORMAT_EXTENSIBLE (commonly used by Windows WASAPI/ffmpeg
+				// for 24-bit, 32-bit, or multichannel PCM WAV).
+				if len(chunk) < 40 || !bytes.Equal(chunk[24:40], ksDataFormatSubtypePCM) {
+					return bad()
+				}
+			default:
 				return bad()
 			}
 			foundFmt = true
@@ -109,7 +130,7 @@ func parseWAV(b []byte) (proto.AudioMetadata, error) {
 			size = len(chunk)
 		}
 		p = start + int(n) + int(n%2)
-		if p > len(b) {
+		if p > limit {
 			return bad()
 		}
 	}
@@ -128,32 +149,65 @@ func parseMP3(b []byte) (proto.AudioMetadata, error) {
 		return m, fmt.Errorf("invalid audio: supported inputs are PCM WAV and MPEG Layer III MP3")
 	}
 	p := 0
-	if len(b) >= 10 && string(b[:3]) == "ID3" {
-		if b[3] < 2 || b[3] > 4 {
+	for len(b)-p >= 10 && string(b[p:p+3]) == "ID3" {
+		if b[p+3] < 2 || b[p+3] > 4 {
 			return bad()
 		}
 		n := 0
-		for _, v := range b[6:10] {
+		for _, v := range b[p+6 : p+10] {
 			if v&128 != 0 {
 				return bad()
 			}
 			n = n<<7 | int(v)
 		}
-		p = 10 + n
-		if b[3] == 4 && b[5]&16 != 0 {
+		p += 10 + n
+		if b[p-n-7] == 4 && b[p-n-5]&16 != 0 {
 			p += 10
 		}
 		if p > len(b) {
 			return bad()
 		}
 	}
+	// Strip standard trailing metadata containers (ID3v1, APEv2, Lyrics3v2)
+	// before walking MPEG frames so real-world tagged MP3s are accepted while
+	// truncated audio frames are still rejected.
+	end := len(b)
+	if end-p >= 128 && string(b[end-128:end-125]) == "TAG" {
+		end -= 128
+	}
+	if end-p >= 32 && string(b[end-32:end-24]) == "APETAGEX" {
+		tagSize := int(binary.LittleEndian.Uint32(b[end-20 : end-16]))
+		flags := binary.LittleEndian.Uint32(b[end-12 : end-8])
+		total := tagSize
+		if flags&(1<<31) != 0 {
+			total += 32 // APEv2 header present in addition to footer
+		}
+		if total >= 32 && end-total >= p {
+			end -= total
+		}
+	}
+	if end-p >= 15 && string(b[end-9:end]) == "LYRICS200" {
+		sizeDigits := b[end-15 : end-9]
+		n := 0
+		valid := true
+		for _, c := range sizeDigits {
+			if c < '0' || c > '9' {
+				valid = false
+				break
+			}
+			n = n*10 + int(c-'0')
+		}
+		if valid && end-15-n >= p && string(b[end-15-n:end-15-n+11]) == "LYRICSBEGIN" {
+			end -= 15 + n
+		}
+	}
 	var samples int64
 	frames := 0
-	for p < len(b) {
-		if len(b)-p == 128 && string(b[p:p+3]) == "TAG" {
+	for p < end {
+		if frames >= 1 && allZeroBytes(b[p:end]) {
 			break
 		}
-		if len(b)-p < 4 {
+		if end-p < 4 {
 			return bad()
 		}
 		h := binary.BigEndian.Uint32(b[p : p+4])
@@ -186,16 +240,25 @@ func parseMP3(b []byte) (proto.AudioMetadata, error) {
 		m.SampleRate = sr
 		m.Channels = channels
 		length := coef*br*1000/sr + int((h>>9)&1)
-		if length < 4 || length > len(b)-p {
+		if length < 4 || length > end-p {
 			return bad()
 		}
 		p += length
 		samples += int64(ns)
 		frames++
 	}
-	if frames < 2 {
+	if frames < 1 {
 		return bad()
 	}
 	m.DurationMillis = (samples*1000 + int64(m.SampleRate) - 1) / int64(m.SampleRate)
 	return m, nil
+}
+
+func allZeroBytes(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
 }

@@ -62,7 +62,8 @@ type OAuthToken struct {
 }
 
 type CopilotToken struct {
-	Token string
+	Token     string
+	ExpiresAt time.Time
 }
 
 type ModelInfo struct {
@@ -173,7 +174,8 @@ func ExchangeCopilotToken(ctx context.Context, client Client, githubToken string
 		req.Header.Set(k, v)
 	}
 	var body struct {
-		Token string `json:"token"`
+		Token     string `json:"token"`
+		ExpiresAt int64  `json:"expires_at"`
 	}
 	if err := doJSON(client.httpClient(), req, &body); err != nil {
 		return CopilotToken{}, err
@@ -181,7 +183,11 @@ func ExchangeCopilotToken(ctx context.Context, client Client, githubToken string
 	if body.Token == "" {
 		return CopilotToken{}, fmt.Errorf("copilot token response missing token")
 	}
-	return CopilotToken{Token: body.Token}, nil
+	expiresAt := time.Now().Add(25 * time.Minute)
+	if body.ExpiresAt > 0 {
+		expiresAt = time.Unix(body.ExpiresAt, 0)
+	}
+	return CopilotToken{Token: body.Token, ExpiresAt: expiresAt}, nil
 }
 
 func DiscoverModelInfos(ctx context.Context, client Client, githubToken string) ([]ModelInfo, error) {

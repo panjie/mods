@@ -163,9 +163,10 @@ type acpAgent struct {
 	mu       sync.Mutex
 	sessions map[string]*acpSession
 
-	// turnMu serializes model turns across sessions: one process runs one
-	// headless Bubble Tea program at a time, mirroring --chat.
-	turnMu sync.Mutex
+	// turnSem serializes model turns across sessions (capacity 1): one process
+	// runs one headless Bubble Tea program at a time, mirroring --chat, while
+	// allowing queued prompts to observe session/cancel immediately.
+	turnSem chan struct{}
 }
 
 func newACPAgent(conn *acp.Conn, base cfgpkg.Config, db *DB) *acpAgent {
@@ -175,6 +176,7 @@ func newACPAgent(conn *acp.Conn, base cfgpkg.Config, db *DB) *acpAgent {
 		base:     base,
 		db:       db,
 		sessions: map[string]*acpSession{},
+		turnSem:  make(chan struct{}, 1),
 	}
 }
 
@@ -343,6 +345,12 @@ func (a *acpAgent) replayMessage(s *acpSession, msg proto.Message) {
 				notify(acp.SessionUpdate{SessionUpdate: acp.UpdateUserMessageChunk, Content: acp.ContentBlock{
 					Type: acp.ContentAudio, Data: base64.StdEncoding.EncodeToString(att.Data), MimeType: att.MimeType, URI: att.Source,
 				}})
+			case "video":
+				label := att.Source
+				if label == "" {
+					label = att.MimeType
+				}
+				notify(acp.MessageChunkUpdate(acp.UpdateUserMessageChunk, fmt.Sprintf("[Video attachment: %s]", label)))
 			}
 		}
 	case proto.RoleAssistant:
@@ -438,25 +446,42 @@ func (a *acpAgent) prompt(ctx context.Context, req acp.PromptRequest) (acp.Promp
 	if strings.TrimSpace(input.Prompt) == "" && len(input.Media) == 0 {
 		return acp.PromptResponse{}, acp.InvalidParams("prompt is empty")
 	}
-	a.turnMu.Lock()
-	defer a.turnMu.Unlock()
+	// Register turn cancellation BEFORE waiting for the turn slot so a
+	// session/cancel arriving while queued unblocks this prompt immediately.
 	turnCtx, cancel := context.WithCancel(ctx)
 	s.setCancel(cancel)
 	defer func() {
 		s.setCancel(nil)
 		cancel()
 	}()
+	select {
+	case a.turnSem <- struct{}{}:
+		defer func() { <-a.turnSem }()
+	case <-turnCtx.Done():
+		return acp.PromptResponse{StopReason: acp.StopCancelled}, nil
+	}
 	return acpTurn(turnCtx, a, s, input)
 }
 
 // runACPTurn runs one headless model turn and persists the result, mirroring
 // runChatTurn's lifecycle without any terminal output.
 func runACPTurn(ctx context.Context, a *acpAgent, s *acpSession, input cfgpkg.TurnInput) (acp.PromptResponse, error) {
+	createdPlaceholder := false
 	if !s.started {
+		title := strings.TrimSpace(FirstLine(input.Prompt))
+		if title == "" {
+			title = "ACP session"
+		}
 		// Create the session with an empty transcript up front so the ACP
 		// session ID is also the mods session ID from the very first turn.
-		if err := a.db.SaveSession(s.id, "ACP session", a.base.API, a.base.Model, nil, nil); err != nil {
+		if err := a.db.SaveSession(s.id, title, a.base.API, a.base.Model, nil, nil); err != nil {
 			return acp.PromptResponse{}, acp.Errorf("could not create session: %v", err)
+		}
+		createdPlaceholder = true
+	}
+	cleanupPlaceholder := func() {
+		if createdPlaceholder && !s.started {
+			_ = a.db.Delete(s.id)
 		}
 	}
 	cfg := a.options.ForTurn(input, s.id)
@@ -475,23 +500,28 @@ func runACPTurn(ctx context.Context, a *acpAgent, s *acpSession, input cfgpkg.Tu
 		app.WithoutTerminalOutput(),
 	)
 	if err != nil {
+		cleanupPlaceholder()
 		return acp.PromptResponse{}, acp.Errorf("could not start turn: %v", err)
 	}
 	p := tea.NewProgram(mods, tea.WithInput(nil), tea.WithoutRenderer())
 	m, err := p.Run()
 	if err != nil {
+		cleanupPlaceholder()
 		return acp.PromptResponse{}, acp.Errorf("could not run turn: %v", err)
 	}
 	mods = m.(*Mods)
 	s.instructionsShown = mods.Config.ProjectInstructionsNoticeShown
 
 	if mods.TurnCanceled || ctx.Err() != nil || (mods.Error != nil && errors.Is(mods.Error.Err, context.Canceled)) {
+		cleanupPlaceholder()
 		return acp.PromptResponse{StopReason: acp.StopCancelled}, nil
 	}
 	if mods.Error != nil {
+		cleanupPlaceholder()
 		return acp.PromptResponse{}, acp.Errorf("%s %v", mods.Error.ReasonText, mods.Error.Err)
 	}
 	if _, _, err := persistSession(mods); err != nil {
+		cleanupPlaceholder()
 		return acp.PromptResponse{}, acp.Errorf("could not save session: %v", err)
 	}
 	s.started = true
@@ -836,6 +866,10 @@ func acpResourceLink(ctx context.Context, block acp.ContentBlock, index int) (st
 
 func acpFilePath(uri string) (string, error) {
 	if strings.HasPrefix(uri, "file://") {
+		rest := strings.TrimPrefix(uri, "file://")
+		if runtime.GOOS == "windows" && len(rest) >= 2 && rest[1] == ':' {
+			return filepath.Clean(rest), nil
+		}
 		u, err := url.Parse(uri)
 		if err != nil {
 			return "", fmt.Errorf("invalid file URI: %w", err)

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/packages/param"
@@ -224,7 +225,11 @@ func responseProviderItems(state json.RawMessage) ([]responses.ResponseInputItem
 	return items, nil
 }
 
-func responseToProtoMessage(response responses.Response, streamedContent string, profile ProviderProfile) (proto.Message, error) {
+func responseToProtoMessage(response responses.Response, streamedContent string, profile ProviderProfile, customInputs ...map[string]*strings.Builder) (proto.Message, error) {
+	var streamedCustom map[string]*strings.Builder
+	if len(customInputs) > 0 {
+		streamedCustom = customInputs[0]
+	}
 	msg := proto.Message{
 		Role:    proto.RoleAssistant,
 		Content: streamedContent,
@@ -252,6 +257,11 @@ func responseToProtoMessage(response responses.Response, streamedContent string,
 			call, parseErr := customToolCallFromRaw(item.RawJSON())
 			if parseErr != nil {
 				return proto.Message{}, parseErr
+			}
+			if call.Input == "" && streamedCustom != nil {
+				if b := streamedCustom[item.ID]; b != nil {
+					call.Input = b.String()
+				}
 			}
 			msg.ToolCalls = append(msg.ToolCalls, proto.ToolCall{
 				ID:   call.CallID,

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -316,39 +317,58 @@ func (m *Mods) apiNotConfiguredError(cfg *Config, api API) modsError {
 	}
 }
 
+var proxyTransportCache = struct {
+	mu         sync.Mutex
+	transports map[string]*http.Transport
+}{transports: map[string]*http.Transport{}}
+
+func proxyTransportFor(rawProxy string) (*http.Transport, error) {
+	proxyURL, err := url.Parse(rawProxy)
+	if err != nil {
+		return nil, err
+	}
+	key := proxyURL.String()
+	proxyTransportCache.mu.Lock()
+	defer proxyTransportCache.mu.Unlock()
+	if tr, ok := proxyTransportCache.transports[key]; ok {
+		return tr, nil
+	}
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.Proxy = http.ProxyURL(proxyURL)
+	proxyTransportCache.transports[key] = tr
+	return tr, nil
+}
+
 func applyHTTPProxy(cfg *Config, accfg *anthropic.Config, gccfg *google.Config, occfg *ollama.Config, ccfg *openai.Config) error {
 	if cfg.HTTPProxy == "" {
 		return nil
 	}
-	proxyURL, err := url.Parse(cfg.HTTPProxy)
+	transport, err := proxyTransportFor(cfg.HTTPProxy)
 	if err != nil {
 		return modsError{Err: err, ReasonText: "There was an error parsing your proxy URL."}
 	}
-	httpClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
-	ccfg.HTTPClient = httpClient
+	httpClient := &http.Client{Transport: transport}
 	if ccfg.ProviderProfile == openai.ProviderProfileChatGPT {
 		c := chatgpt.NewClient()
-		c.HTTP = &http.Client{Transport: httpClient.Transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		c.HTTP = &http.Client{
+			Transport:     transport,
+			Timeout:       30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 		ccfg.HTTPClient = c.HTTPClient()
+	} else if ccfg.HTTPClient == nil {
+		// Preserve refreshing transports (such as Copilot's) that already wrap
+		// the shared proxy transport.
+		ccfg.HTTPClient = httpClient
 	}
 	accfg.HTTPClient = httpClient
-	if ccfg.ProviderProfile == openai.ProviderProfileChatGPT {
-		c := chatgpt.NewClient()
-		c.HTTP = &http.Client{Transport: httpClient.Transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		ccfg.HTTPClient = c.HTTPClient()
-	}
 	gccfg.HTTPClient = httpClient
-	if ccfg.ProviderProfile == openai.ProviderProfileChatGPT {
-		c := chatgpt.NewClient()
-		c.HTTP = &http.Client{Transport: httpClient.Transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		ccfg.HTTPClient = c.HTTPClient()
-	}
 	occfg.HTTPClient = httpClient
-	if ccfg.ProviderProfile == openai.ProviderProfileChatGPT {
-		c := chatgpt.NewClient()
-		c.HTTP = &http.Client{Transport: httpClient.Transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		ccfg.HTTPClient = c.HTTPClient()
-	}
 	return nil
 }
 

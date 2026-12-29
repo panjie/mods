@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// StripSchema removes descriptive keys (description, title, examples, default)
-// from a JSON Schema properties map. Some LLM providers reject these keys in
-// tool input schemas, even though they are valid in JSON Schema.
+// StripSchema removes non-standard descriptive metadata keys (title, examples)
+// from a JSON Schema properties map while preserving parameter descriptions
+// and defaults that models rely on to format valid tool arguments.
 func StripSchema(props map[string]any) map[string]any {
 	if props == nil {
 		return nil
@@ -51,10 +51,8 @@ func StripSchema(props map[string]any) map[string]any {
 }
 
 var stripSchemaKeys = map[string]bool{
-	"description": true,
-	"title":       true,
-	"examples":    true,
-	"default":     true,
+	"title":    true,
+	"examples": true,
 }
 
 // Roles.
@@ -207,17 +205,18 @@ type ToolSpec struct {
 
 // Request is a chat request.
 type Request struct {
-	Messages       []Message
-	API            string
-	Model          string
-	User           string
-	Tools          []ToolSpec
-	Temperature    *float64
-	MaxTokens      *int64
-	ResponseFormat *string
-	TrackUsage     bool
-	ToolCaller     ToolCaller
-	ResultCaller   ToolResultCaller
+	Messages        []Message
+	API             string
+	Model           string
+	User            string
+	Tools           []ToolSpec
+	Temperature     *float64
+	MaxTokens       *int64
+	ResponseFormat  *string
+	TrackUsage      bool
+	DisableThinking bool
+	ToolCaller      ToolCaller
+	ResultCaller    ToolResultCaller
 }
 
 // Session is a session.

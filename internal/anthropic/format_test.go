@@ -48,35 +48,36 @@ func TestFromToolSpecs(t *testing.T) {
 }
 
 func TestStripSchema(t *testing.T) {
-	t.Run("removes description title default", func(t *testing.T) {
+	t.Run("removes title and preserves description default", func(t *testing.T) {
 		props := map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": "removed",
+				"description": "kept",
 				"title":       "removed",
-				"default":     "removed",
+				"default":     "kept",
 			},
 		}
 		result := proto.StripSchema(props)
 		inner := result["query"].(map[string]any)
 		require.Equal(t, "string", inner["type"])
-		require.NotContains(t, inner, "description")
+		require.Equal(t, "kept", inner["description"])
 		require.NotContains(t, inner, "title")
-		require.NotContains(t, inner, "default")
+		require.Equal(t, "kept", inner["default"])
 	})
 
 	t.Run("nil returns nil", func(t *testing.T) {
 		require.Nil(t, proto.StripSchema(nil))
 	})
 
-	t.Run("nested properties stripped", func(t *testing.T) {
+	t.Run("nested properties preserve description and strip title", func(t *testing.T) {
 		props := map[string]any{
 			"top": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"inner": map[string]any{
 						"type":        "string",
-						"description": "removed",
+						"description": "kept",
+						"title":       "removed",
 					},
 				},
 			},
@@ -86,7 +87,8 @@ func TestStripSchema(t *testing.T) {
 		nested := top["properties"].(map[string]any)
 		inner := nested["inner"].(map[string]any)
 		require.Equal(t, "string", inner["type"])
-		require.NotContains(t, inner, "description")
+		require.Equal(t, "kept", inner["description"])
+		require.NotContains(t, inner, "title")
 	})
 }
 

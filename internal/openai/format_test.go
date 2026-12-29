@@ -32,7 +32,7 @@ func TestStripSchema(t *testing.T) {
 		}
 	})
 
-	t.Run("removes description title examples default", func(t *testing.T) {
+	t.Run("removes title examples and preserves description default", func(t *testing.T) {
 		props := map[string]any{
 			"path": map[string]any{
 				"type":        "string",
@@ -44,8 +44,8 @@ func TestStripSchema(t *testing.T) {
 		}
 		result := proto.StripSchema(props)
 		path := result["path"].(map[string]any)
-		if _, ok := path["description"]; ok {
-			t.Error("expected description to be stripped")
+		if path["description"] != "the file path" {
+			t.Errorf("expected description to be preserved, got %v", path["description"])
 		}
 		if _, ok := path["title"]; ok {
 			t.Error("expected title to be stripped")
@@ -53,8 +53,8 @@ func TestStripSchema(t *testing.T) {
 		if _, ok := path["examples"]; ok {
 			t.Error("expected examples to be stripped")
 		}
-		if _, ok := path["default"]; ok {
-			t.Error("expected default to be stripped")
+		if path["default"] != "/tmp/default" {
+			t.Errorf("expected default to be preserved, got %v", path["default"])
 		}
 		if path["type"] != "string" {
 			t.Errorf("expected type=string, got %v", path["type"])
@@ -66,23 +66,31 @@ func TestStripSchema(t *testing.T) {
 			"config": map[string]any{
 				"type":        "object",
 				"description": "config block",
+				"title":       "Config",
 				"properties": map[string]any{
 					"name": map[string]any{
 						"type":        "string",
 						"description": "the name",
+						"title":       "Name",
 					},
 				},
 			},
 		}
 		result := proto.StripSchema(props)
 		cfg := result["config"].(map[string]any)
-		if _, ok := cfg["description"]; ok {
-			t.Error("expected top-level description to be stripped")
+		if cfg["description"] != "config block" {
+			t.Errorf("expected top-level description to be preserved, got %v", cfg["description"])
+		}
+		if _, ok := cfg["title"]; ok {
+			t.Error("expected top-level title to be stripped")
 		}
 		innerProps := cfg["properties"].(map[string]any)
 		name := innerProps["name"].(map[string]any)
-		if _, ok := name["description"]; ok {
-			t.Error("expected nested description to be stripped")
+		if name["description"] != "the name" {
+			t.Errorf("expected nested description to be preserved, got %v", name["description"])
+		}
+		if _, ok := name["title"]; ok {
+			t.Error("expected nested title to be stripped")
 		}
 		if name["type"] != "string" {
 			t.Errorf("expected nested type=string, got %v", name["type"])
@@ -134,8 +142,8 @@ func TestFromToolSpecs_stripsToolSchemas(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected query map, got %T", props["query"])
 	}
-	if _, ok := query["description"]; ok {
-		t.Error("expected description to be stripped from tool schema")
+	if query["description"] != "the search query" {
+		t.Errorf("expected description to be preserved in tool schema, got %v", query["description"])
 	}
 	if _, ok := query["title"]; ok {
 		t.Error("expected title to be stripped from tool schema")

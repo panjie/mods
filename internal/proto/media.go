@@ -75,6 +75,47 @@ func NormalizeMedia(input []Message) []Message {
 	return out
 }
 
+// MergeConsecutiveUserMessages combines adjacent RoleUser messages into a
+// single user message for providers that require strict user/assistant role
+// alternation (for example after history compaction inserts a synthetic user
+// summary ahead of a retained user turn).
+func MergeConsecutiveUserMessages(input []Message) []Message {
+	if len(input) < 2 {
+		return input
+	}
+	needsMerge := false
+	for i := 1; i < len(input); i++ {
+		if input[i-1].Role == RoleUser && input[i].Role == RoleUser {
+			needsMerge = true
+			break
+		}
+	}
+	if !needsMerge {
+		return input
+	}
+	out := make([]Message, 0, len(input))
+	for _, msg := range input {
+		if msg.Role == RoleUser && len(out) > 0 && out[len(out)-1].Role == RoleUser {
+			prev := &out[len(out)-1]
+			switch {
+			case prev.Content == "":
+				prev.Content = msg.Content
+			case msg.Content != "":
+				prev.Content = prev.Content + "\n\n" + msg.Content
+			}
+			mergedMedia := prev.Attachments()
+			mergedMedia = append(mergedMedia, msg.Attachments()...)
+			if len(mergedMedia) > 0 {
+				prev.Media = mergedMedia
+				prev.Images = nil
+			}
+			continue
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
 // ProjectToolMedia preserves the complete group of tool results before adding
 // transport-only user media. It does not modify persisted conversation state.
 func ProjectToolMedia(input []Message) []Message {

@@ -21,6 +21,8 @@ func LastPrompt(messages []proto.Message) string {
 	return result
 }
 
+type renderFlushMsg struct{}
+
 // completionInput is a tea.Msg that wraps the content read from stdin.
 type completionInput struct {
 	content string

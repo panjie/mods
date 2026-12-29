@@ -59,3 +59,11 @@ func TestRemoteMCPIntentExtractor(t *testing.T) {
 	require.Nil(t, remoteMCPIntentExtractor(toolregistry.ToolCapabilities{ReadOnly: true}, "https://mcp.example.com"))
 	require.Nil(t, remoteMCPIntentExtractor(toolregistry.ToolCapabilities{Mutable: true}, ""), "stdio MCP has no reusable remote origin")
 }
+
+func TestInputSchemaPreservesDefsAndAdditionalProperties(t *testing.T) {
+	raw := []byte(`{"type":"object","properties":{"filter":{"$ref":"#/$defs/Filter"}},"$defs":{"Filter":{"type":"object","properties":{"tag":{"type":"string"}}}},"additionalProperties":false}`)
+	schema := InputSchema(mcp.Tool{Name: "search", RawInputSchema: raw})
+	require.Equal(t, "object", schema["type"])
+	require.Contains(t, schema, "$defs")
+	require.Equal(t, false, schema["additionalProperties"])
+}

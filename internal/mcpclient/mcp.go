@@ -149,12 +149,14 @@ func IsReadOnly(tool mcp.Tool) bool {
 }
 
 type ToolSession struct {
-	invalid    atomic.Bool
-	poolCancel context.CancelFunc
-	servers    map[string]*toolServerSession
+	lifetimeCtx context.Context
+	poolCancel  context.CancelFunc
+	servers     map[string]*toolServerSession
 }
 
 type toolServerSession struct {
+	invalid      atomic.Bool
+	config       MCPServerConfig
 	consent      consentHandler
 	client       *client.Client
 	cancel       context.CancelFunc
@@ -170,65 +172,20 @@ func NewToolSession(ctx context.Context, cfg *Config) (*ToolSession, error) {
 	defer setupCancel()
 	var mu sync.Mutex
 	var wg errgroup.Group
-	session := &ToolSession{servers: map[string]*toolServerSession{}}
+	session := &ToolSession{
+		lifetimeCtx: ctx,
+		servers:     map[string]*toolServerSession{},
+	}
 	for sname, server := range EnabledServers(cfg) {
 		sname, server := sname, server
 		wg.Go(func() error {
-			started := time.Now()
-			defer func() { debug.Printf("Startup: MCP %s=%s", sname, time.Since(started)) }()
-			connectionCtx, cancel := context.WithCancel(ctx)
-			stopSetupCancellation := context.AfterFunc(setupCtx, cancel)
-			defer stopSetupCancellation()
-			retained := false
-			var cli *client.Client
-			defer func() {
-				if !retained {
-					cancel()
-					if cli != nil {
-						_ = cli.Close()
-					}
-				}
-			}()
-			var err error
-			ss := &toolServerSession{cancel: cancel}
-			cli, err = initClient(connectionCtx, setupCtx, server, &ss.consent)
-			if err != nil && setupCtx.Err() != nil {
-				err = setupCtx.Err()
-			}
-			if errors.Is(err, context.DeadlineExceeded) {
-				return modsError{
-					Err:        fmt.Errorf("timeout while listing tools for %q - make sure the configuration is correct. If your server requires a docker container, make sure it's running", sname),
-					ReasonText: "Could not list tools",
-				}
-			}
+			ss, err := connectServerSession(ctx, setupCtx, sname, server)
 			if err != nil {
-				return modsError{
-					Err:        fmt.Errorf("could not setup %s: %w", sname, err),
-					ReasonText: "Could not list tools",
-				}
-			}
-			tools, err := cli.ListTools(setupCtx, mcp.ListToolsRequest{})
-			if err != nil {
-				return modsError{
-					Err:        fmt.Errorf("could not setup %s: %w", sname, err),
-					ReasonText: "Could not list tools",
-				}
-			}
-			// Once discovery succeeds, the setup deadline must no longer cancel
-			// the connection. Check the race with deadline expiry before retaining it.
-			stopSetupCancellation()
-			if err := setupCtx.Err(); err != nil {
-				return modsError{Err: fmt.Errorf("could not setup %s: %w", sname, err), ReasonText: "Could not list tools"}
+				return err
 			}
 			mu.Lock()
-			origin := ""
-			if server.Type == "http" || server.Type == "sse" {
-				origin, _ = approval.NormalizeRemoteOrigin(server.URL)
-			}
-			ss.client, ss.tools, ss.remoteOrigin = cli, tools.Tools, origin
 			session.servers[sname] = ss
 			mu.Unlock()
-			retained = true
 			return nil
 		})
 	}
@@ -237,6 +194,62 @@ func NewToolSession(ctx context.Context, cfg *Config) (*ToolSession, error) {
 		return nil, err //nolint:wrapcheck
 	}
 	return session, nil
+}
+
+func connectServerSession(lifetimeCtx, setupCtx context.Context, sname string, server MCPServerConfig) (*toolServerSession, error) {
+	started := time.Now()
+	defer func() { debug.Printf("Startup: MCP %s=%s", sname, time.Since(started)) }()
+	connectionCtx, cancel := context.WithCancel(lifetimeCtx)
+	stopSetupCancellation := context.AfterFunc(setupCtx, cancel)
+	defer stopSetupCancellation()
+	retained := false
+	var cli *client.Client
+	defer func() {
+		if !retained {
+			cancel()
+			if cli != nil {
+				_ = cli.Close()
+			}
+		}
+	}()
+	var err error
+	ss := &toolServerSession{config: server, cancel: cancel}
+	cli, err = initClient(connectionCtx, setupCtx, server, &ss.consent)
+	if err != nil && setupCtx.Err() != nil {
+		err = setupCtx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, modsError{
+			Err:        fmt.Errorf("timeout while listing tools for %q - make sure the configuration is correct. If your server requires a docker container, make sure it's running", sname),
+			ReasonText: "Could not list tools",
+		}
+	}
+	if err != nil {
+		return nil, modsError{
+			Err:        fmt.Errorf("could not setup %s: %w", sname, err),
+			ReasonText: "Could not list tools",
+		}
+	}
+	tools, err := cli.ListTools(setupCtx, mcp.ListToolsRequest{})
+	if err != nil {
+		return nil, modsError{
+			Err:        fmt.Errorf("could not setup %s: %w", sname, err),
+			ReasonText: "Could not list tools",
+		}
+	}
+	// Once discovery succeeds, the setup deadline must no longer cancel
+	// the connection. Check the race with deadline expiry before retaining it.
+	stopSetupCancellation()
+	if err := setupCtx.Err(); err != nil {
+		return nil, modsError{Err: fmt.Errorf("could not setup %s: %w", sname, err), ReasonText: "Could not list tools"}
+	}
+	origin := ""
+	if server.Type == "http" || server.Type == "sse" {
+		origin, _ = approval.NormalizeRemoteOrigin(server.URL)
+	}
+	ss.client, ss.tools, ss.remoteOrigin = cli, tools.Tools, origin
+	retained = true
+	return ss, nil
 }
 
 func (s *ToolSession) Close() error {
@@ -301,10 +314,10 @@ func (s *ToolSession) call(ctx context.Context, sname, tool string, data []byte)
 	defer end()
 	result, err := server.client.CallTool(ctx, request)
 	if err != nil {
-		s.invalid.Store(true)
+		server.invalid.Store(true)
 		if ctx.Err() != nil {
 			// A timed-out program must not receive new calls or prompt on a
-			// later turn while the invalid pool entry waits for replacement.
+			// later turn while the invalid server waits for replacement.
 			server.cancel()
 			_ = server.client.Close()
 			server.client = nil
@@ -315,17 +328,20 @@ func (s *ToolSession) call(ctx context.Context, sname, tool string, data []byte)
 }
 
 func InputSchema(tool mcp.Tool) map[string]any {
-	schema := map[string]any{
-		"type": "object",
+	var schema map[string]any
+	if len(tool.RawInputSchema) > 0 {
+		_ = json.Unmarshal(tool.RawInputSchema, &schema)
 	}
-	if tool.InputSchema.Type != "" {
-		schema["type"] = tool.InputSchema.Type
+	if schema == nil {
+		if raw, err := json.Marshal(tool.InputSchema); err == nil {
+			_ = json.Unmarshal(raw, &schema)
+		}
 	}
-	if tool.InputSchema.Properties != nil {
-		schema["properties"] = tool.InputSchema.Properties
+	if schema == nil {
+		schema = map[string]any{}
 	}
-	if len(tool.InputSchema.Required) > 0 {
-		schema["required"] = tool.InputSchema.Required
+	if t, ok := schema["type"].(string); !ok || t == "" {
+		schema["type"] = "object"
 	}
 	return schema
 }

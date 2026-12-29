@@ -58,7 +58,7 @@ func fromProtoMessages(input []proto.Message) (
 	messages []anthropic.MessageParam,
 	err error,
 ) {
-	input = proto.NormalizeSystemMessages(input)
+	input = proto.MergeConsecutiveUserMessages(proto.NormalizeSystemMessages(input))
 	for i := 0; i < len(input); i++ {
 		msg := input[i]
 		switch msg.Role {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/panjie/mods/internal/textutil"
@@ -33,8 +34,86 @@ var patchPathLinePrefixes = []struct {
 	{"copy to ", false},
 }
 
+// parseUnifiedHunkCounts parses a unified diff hunk header such as
+// "@@ -10,5 +12,7 @@ optional context" and returns the old/new line counts.
+func parseUnifiedHunkCounts(line string) (oldCount, newCount int, ok bool) {
+	if !strings.HasPrefix(line, "@@ -") {
+		return 0, 0, false
+	}
+	rest := line[len("@@ -"):]
+	end := strings.Index(rest, " @@")
+	if end < 0 {
+		return 0, 0, false
+	}
+	parts := strings.Fields(rest[:end])
+	if len(parts) < 2 || !strings.HasPrefix(parts[1], "+") {
+		return 0, 0, false
+	}
+	parseCount := func(spec string) (int, bool) {
+		if idx := strings.IndexByte(spec, ','); idx >= 0 {
+			n, err := strconv.Atoi(spec[idx+1:])
+			if err != nil || n < 0 {
+				return 0, false
+			}
+			return n, true
+		}
+		if _, err := strconv.Atoi(spec); err != nil {
+			return 0, false
+		}
+		return 1, true
+	}
+	oc, ok1 := parseCount(parts[0])
+	nc, ok2 := parseCount(parts[1][1:])
+	if !ok1 || !ok2 {
+		return 0, 0, false
+	}
+	return oc, nc, true
+}
+
 func validatePatchPaths(ctx context.Context, root, patch string) error {
+	oldRem, newRem := 0, 0
 	for _, line := range textutil.SplitLines(patch) {
+		if oldRem > 0 || newRem > 0 {
+			if line == "" {
+				// Empty context line inside a hunk (some generators omit the leading space).
+				if oldRem > 0 {
+					oldRem--
+				}
+				if newRem > 0 {
+					newRem--
+				}
+				continue
+			}
+			switch line[0] {
+			case ' ':
+				if oldRem > 0 {
+					oldRem--
+				}
+				if newRem > 0 {
+					newRem--
+				}
+				continue
+			case '-':
+				if oldRem > 0 {
+					oldRem--
+					continue
+				}
+			case '+':
+				if newRem > 0 {
+					newRem--
+					continue
+				}
+			case '\\':
+				// "\ No newline at end of file" does not consume hunk counts.
+				continue
+			}
+			// Any other line ends an under-counted hunk (e.g. --recount diffs).
+			oldRem, newRem = 0, 0
+		}
+		if oc, nc, ok := parseUnifiedHunkCounts(line); ok {
+			oldRem, newRem = oc, nc
+			continue
+		}
 		// Refuse symlink creation. A single patch can first create a symlink
 		// inside the cwd (e.g. `escape -> /etc`) and then write through
 		// it in a later diff. Because validation runs before `git apply`,

@@ -47,6 +47,9 @@ func fromToolSpecs(specs []proto.ToolSpec) []openai.ChatCompletionToolParam {
 
 func fromProtoMessagesForProfile(input []proto.Message, profile ProviderProfile) []openai.ChatCompletionMessageParamUnion {
 	input = proto.ProjectToolMedia(proto.NormalizeSystemMessages(input))
+	if profile == ProviderProfileDeepSeek {
+		input = proto.MergeConsecutiveUserMessages(input)
+	}
 	var messages []openai.ChatCompletionMessageParamUnion
 	for _, msg := range input {
 		switch msg.Role {

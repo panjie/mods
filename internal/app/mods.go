@@ -69,8 +69,9 @@ type Mods struct {
 	messages   []proto.Message
 	transcript *stream.Transcript
 	// compactedPrefix retains original history independently of the model view.
-	compactedPrefix   []proto.Message
-	compactedRetained int // verbatim user messages duplicated in the model view
+	compactedPrefix     []proto.Message
+	compactedRetained   int // verbatim user messages duplicated in the model view
+	compactedSkippedCut int // tool-loop cut skipped after failing to reduce text size
 	// foldedToolMedia retains original earlier-turn RoleTool messages whose raw
 	// media bytes were folded into text references in the model view, keyed by
 	// 0-based non-system history index so Messages() and compaction preserve
@@ -93,6 +94,7 @@ type Mods struct {
 	showOperationStatus       bool
 	projectInstructionsInTurn bool
 	Thought                   string
+	thoughtBuilder            strings.Builder
 	thoughtFlushed            bool
 	// todoItems mirrors the most recent todo_write plan so the bottom panel can
 	// render persistent progress. Updated on the Update goroutine from
@@ -396,7 +398,7 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case stdinImageInput:
 		m.stdinImageData = msg.data
-		if m.Config.Prefix == "" && len(m.Config.Media) == 0 {
+		if !m.hasPromptInput() {
 			return m, m.quit
 		}
 		if m.Config.Dirs ||
@@ -426,7 +428,7 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.content != "" {
 			m.Input = RemoveWhitespace(msg.content)
 		}
-		if m.Input == "" && m.Config.Prefix == "" && len(m.Config.Media) == 0 {
+		if !m.hasPromptInput() {
 			return m, m.quit
 		}
 		if m.Config.Dirs ||
@@ -443,6 +445,10 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.state = requestState
 		cmds = append(cmds, m.startCompletionCmd(msg.content))
+	case renderFlushMsg:
+		m.renderFlushScheduled = false
+		m.flushRender()
+		return m, nil
 	case streamEventMsg:
 		if msg.runner != nil && m.isRetiredRunner(msg.runner) {
 			return m, nil // A retired request cannot close or modify its successor.
@@ -457,10 +463,13 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			if msg.chunk.Thought != "" {
-				m.Thought += msg.chunk.Thought
+				m.appendThought(msg.chunk.Thought)
 			}
 			if msg.chunk.Content != "" {
 				cmds = append(cmds, m.handleStreamChunk(msg))
+				if flushCmd := m.scheduleRenderFlushCmd(); flushCmd != nil {
+					cmds = append(cmds, flushCmd)
+				}
 			} else {
 				cmds = append(cmds, msg.runner.receiveCmd())
 			}
@@ -472,6 +481,7 @@ func (m *Mods) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case streamEventCompacted:
 			return m, m.handleContextCompacted(msg)
 		case streamEventDone:
+			m.flushRender()
 			m.retries = 0
 			usage := msg.runner.takeUsage()
 			m.tokenUsage.Add(usage)
@@ -801,6 +811,10 @@ func (m *Mods) handleToolCallsDone(msg streamEventMsg) tea.Cmd {
 	}
 	m.setActiveOperation(completionStatus)
 	m.recordToolRoundDone(len(msg.results))
+	// Reset per-round reasoning buffers so thinking emitted in subsequent
+	// model rounds is captured and rendered instead of being suppressed by the
+	// first round's thoughtFlushed flag.
+	m.resetRoundThought()
 	m.startModelRound()
 	m.responseBoundaryPending = true
 	m.saveCompletionCheckpoint(msg.runner.messages())
@@ -818,4 +832,55 @@ func (m *Mods) isRetiredRunner(r *streamRunner) bool {
 	m.sessionMu.Lock()
 	defer m.sessionMu.Unlock()
 	return m.activeRunner != nil && m.activeRunner != r
+}
+
+func (m *Mods) hasPromptInput() bool {
+	if m == nil {
+		return false
+	}
+	if m.Input != "" || len(m.stdinImageData) > 0 {
+		return true
+	}
+	if m.Config == nil {
+		return false
+	}
+	return m.Config.Prefix != "" ||
+		len(m.Config.Media) > 0 ||
+		len(m.Config.Images) > 0 ||
+		m.Config.ClipboardImage ||
+		len(m.Config.Audio) > 0 ||
+		len(m.Config.Video) > 0
+}
+
+// HasMediaInput reports whether the invocation carries any image, audio, or
+// video attachment from CLI flags, stdin, clipboard, or turn input.
+func (m *Mods) HasMediaInput() bool {
+	if m == nil {
+		return false
+	}
+	if len(m.stdinImageData) > 0 {
+		return true
+	}
+	if m.Config == nil {
+		return false
+	}
+	return len(m.Config.Media) > 0 ||
+		len(m.Config.Images) > 0 ||
+		m.Config.ClipboardImage ||
+		len(m.Config.Audio) > 0 ||
+		len(m.Config.Video) > 0
+}
+
+func (m *Mods) appendThought(delta string) {
+	if m.thoughtBuilder.Len() == 0 && m.Thought != "" {
+		m.thoughtBuilder.WriteString(m.Thought)
+	}
+	m.thoughtBuilder.WriteString(delta)
+	m.Thought = m.thoughtBuilder.String()
+}
+
+func (m *Mods) resetRoundThought() {
+	m.thoughtBuilder.Reset()
+	m.Thought = ""
+	m.thoughtFlushed = false
 }

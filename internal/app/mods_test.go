@@ -311,7 +311,7 @@ func TestFindSessionDetails(t *testing.T) {
 		dets := msg.(sessionDetailsMsg)
 		require.Equal(t, id, dets.ReadID)
 		require.Equal(t, id, dets.WriteID)
-		require.Empty(t, dets.Title)
+		require.Equal(t, "message 1", dets.Title)
 	})
 
 	t.Run("continue explicit missing target does not fall back to head", func(t *testing.T) {
@@ -347,7 +347,7 @@ func TestFindSessionDetails(t *testing.T) {
 		dets := msg.(sessionDetailsMsg)
 		require.Equal(t, id, dets.ReadID)
 		require.Equal(t, id, dets.WriteID)
-		require.Empty(t, dets.Title)
+		require.Equal(t, "message 1", dets.Title)
 	})
 
 	t.Run("continue missing name fails", func(t *testing.T) {

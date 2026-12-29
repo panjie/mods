@@ -33,8 +33,23 @@ type outputRenderer struct {
 	displayBlockSeq      int
 	glamHeight           int
 	renderDirty          bool
+	renderFlushScheduled bool
 	lastRenderFlush      time.Time
 	renderedUserInput    *ui.CursorView
+	// Incremental Glamour cache for long streamed responses (>4 KiB): caches
+	// pre-block-replacement rendered output for completed prefix blocks so
+	// streaming frames only re-render the active tail.
+	renderCachePrefix   string
+	renderCacheRendered string
+	renderCacheWidth    int
+	renderCacheDark     bool
+	renderCacheGlam     any
+}
+
+func (m *Mods) invalidateRenderCache() {
+	m.renderCachePrefix = ""
+	m.renderCacheRendered = ""
+	m.renderCacheGlam = nil
 }
 
 func (m *Mods) viewportNeeded() bool {
@@ -687,6 +702,9 @@ func (m *Mods) appendToOutputWithDisplayBlock(raw, block string) string {
 	}
 	marker := m.nextDisplayBlockMarker(block)
 	m.appendToOutputWithDisplay(raw, marker+"\n\n")
+	if m.renderDirty {
+		m.flushRender()
+	}
 	return marker
 }
 
@@ -730,28 +748,170 @@ func (m *Mods) appendToolResultDisplayBlock(line string) {
 // Thinking panels are not registered and never merge.
 func (m *Mods) trailingToolResultBlockMarker() (string, bool) {
 	s := m.displayOutputBuilder.String()
-	if !strings.HasSuffix(s, "\n") {
+	if !strings.HasSuffix(s, "\n\n") {
 		return "", false
 	}
-	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-	if len(lines) < 2 || lines[len(lines)-1] != "" {
-		return "", false
+	withoutBlank := s[:len(s)-2]
+	marker := withoutBlank
+	if idx := strings.LastIndexByte(withoutBlank, '\n'); idx >= 0 {
+		marker = withoutBlank[idx+1:]
 	}
-	marker := lines[len(lines)-2]
 	if !m.toolResultBlocks[marker] {
 		return "", false
 	}
 	return marker, true
 }
 
-func (m *Mods) shouldFlushRender(display string) bool {
-	if strings.ContainsAny(display, "\n\r") {
-		return true
-	}
+func (m *Mods) shouldFlushRender(_ string) bool {
 	if m.lastRenderFlush.IsZero() {
 		return true
 	}
 	return time.Since(m.lastRenderFlush) >= renderFrameInterval
+}
+
+func (m *Mods) scheduleRenderFlushCmd() tea.Cmd {
+	if !m.renderDirty || m.renderFlushScheduled || !IsOutputTTY() || m.Config.Raw {
+		return nil
+	}
+	m.renderFlushScheduled = true
+	wait := renderFrameInterval - time.Since(m.lastRenderFlush)
+	if wait < time.Millisecond {
+		wait = time.Millisecond
+	}
+	return tea.Tick(wait, func(time.Time) tea.Msg { return renderFlushMsg{} })
+}
+
+func (m *Mods) renderDisplayMarkdown(display string) string {
+	const incrementalThreshold = 4096
+	if len(display) <= incrementalThreshold {
+		rendered, _ := m.RenderMarkdown(preprocessMarkdownForRender(display))
+		return rendered
+	}
+	splitAt := safeMarkdownBlockBoundary(display)
+	if splitAt <= 0 {
+		rendered, _ := m.RenderMarkdown(preprocessMarkdownForRender(display))
+		return rendered
+	}
+	prefix := display[:splitAt]
+	tail := display[splitAt:]
+	// Reuse cached prefix rendering whenever the renderer instance, width, and
+	// theme match and the prefix matches or extends the cached prefix.
+	cacheValid := m.renderCachePrefix != "" &&
+		m.renderCacheWidth == m.rendererWidth &&
+		m.renderCacheDark == m.rendererDark &&
+		m.renderCacheGlam == m.glam
+	var renderedPrefix string
+	switch {
+	case cacheValid && prefix == m.renderCachePrefix:
+		renderedPrefix = m.renderCacheRendered
+	case cacheValid && strings.HasPrefix(prefix, m.renderCachePrefix):
+		delta := prefix[len(m.renderCachePrefix):]
+		renderedDelta, _ := m.RenderMarkdown(preprocessMarkdownForRender(delta))
+		renderedPrefix = joinRenderedMarkdownBlocks(m.renderCacheRendered, renderedDelta)
+		m.renderCachePrefix = prefix
+		m.renderCacheRendered = renderedPrefix
+	default:
+		renderedPrefix, _ = m.RenderMarkdown(preprocessMarkdownForRender(prefix))
+		m.renderCachePrefix = prefix
+		m.renderCacheRendered = renderedPrefix
+		m.renderCacheWidth = m.rendererWidth
+		m.renderCacheDark = m.rendererDark
+		m.renderCacheGlam = m.glam
+	}
+	if strings.TrimSpace(tail) == "" {
+		return renderedPrefix
+	}
+	renderedTail, _ := m.RenderMarkdown(preprocessMarkdownForRender(tail))
+	return joinRenderedMarkdownBlocks(renderedPrefix, renderedTail)
+}
+
+func joinRenderedMarkdownBlocks(prefix, suffix string) string {
+	prefix = strings.TrimRightFunc(prefix, unicode.IsSpace)
+	suffix = strings.TrimLeft(suffix, "\n")
+	if prefix == "" {
+		return suffix
+	}
+	if suffix == "" {
+		return prefix
+	}
+	return prefix + "\n\n" + suffix
+}
+
+// safeMarkdownBlockBoundary finds the last byte offset in display that starts a
+// fresh top-level Markdown block outside fenced code blocks and list/quote/table
+// continuations, so rendering display[:offset] and display[offset:] separately
+// stays faithful while keeping per-frame streaming cost O(1).
+func safeMarkdownBlockBoundary(display string) int {
+	fenced := false
+	fenceChar := byte(0)
+	fenceLen := 0
+	offset := 0
+	best := 0
+	prevBlank := false
+	for offset < len(display) {
+		nl := strings.IndexByte(display[offset:], '\n')
+		var line string
+		var nextOffset int
+		if nl < 0 {
+			line = display[offset:]
+			nextOffset = len(display)
+		} else {
+			line = display[offset : offset+nl]
+			nextOffset = offset + nl + 1
+		}
+		trimmed := strings.TrimLeft(line, " ")
+		if !fenced {
+			if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+				ch := trimmed[0]
+				n := 0
+				for n < len(trimmed) && trimmed[n] == ch {
+					n++
+				}
+				if n >= 3 {
+					fenced = true
+					fenceChar = ch
+					fenceLen = n
+				}
+			}
+		} else if len(trimmed) >= fenceLen && trimmed[0] == fenceChar {
+			n := 0
+			for n < len(trimmed) && trimmed[n] == fenceChar {
+				n++
+			}
+			if n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				fenced = false
+				fenceChar = 0
+				fenceLen = 0
+			}
+		}
+		if !fenced && prevBlank && trimmed != "" && isIndependentBlockStart(line) {
+			best = offset
+		}
+		prevBlank = !fenced && strings.TrimSpace(line) == ""
+		offset = nextOffset
+	}
+	return best
+}
+
+func isIndependentBlockStart(line string) bool {
+	if line == "" {
+		return false
+	}
+	// Do not split before indented blocks, list items, blockquotes, or tables.
+	switch line[0] {
+	case ' ', '\t', '-', '*', '+', '>', '|':
+		return false
+	}
+	if line[0] >= '0' && line[0] <= '9' {
+		i := 0
+		for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+			i++
+		}
+		if i < len(line) && (line[i] == '.' || line[i] == ')') {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Mods) flushRender() {
@@ -760,7 +920,7 @@ func (m *Mods) flushRender() {
 	}
 	wasAtBottom := m.glamViewport.ScrollPercent() == 1.0
 	oldHeight := m.glamHeight
-	m.glamOutput, _ = m.RenderMarkdown(preprocessMarkdownForRender(m.displayOutput))
+	m.glamOutput = m.renderDisplayMarkdown(m.displayOutput)
 	m.glamOutput = strings.TrimRightFunc(m.glamOutput, unicode.IsSpace)
 	m.glamOutput = strings.ReplaceAll(m.glamOutput, "\t", strings.Repeat(" ", tabWidth))
 	m.glamOutput = m.replaceDisplayBlocks(m.glamOutput)

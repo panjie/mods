@@ -29,6 +29,7 @@ func (m *Mods) setupStreamContext(content string) error {
 	m.compactedPrefix = nil
 	m.compactedText = ""
 	m.compactedRetained = 0
+	m.compactedSkippedCut = 0
 	m.foldedToolMedia = nil
 	m.historyArchive = nil
 	m.toolSelectionInsertAt = -1

@@ -171,7 +171,7 @@ func (c *Client) requestRound(ctx context.Context, request proto.Request) stream
 		}
 	}
 
-	if c.config.ReasoningEffort != "" {
+	if c.config.ReasoningEffort != "" && !request.DisableThinking {
 		body.ReasoningEffort = c.config.ReasoningEffort
 	}
 
@@ -191,6 +191,9 @@ func (c *Client) requestRound(ctx context.Context, request proto.Request) stream
 
 	opts := make([]option.RequestOption, 0, len(c.config.ExtraParams)*2)
 	flattenMap("", c.config.ExtraParams, func(k string, v any) {
+		if request.DisableThinking && isThinkingExtraParam(k) {
+			return
+		}
 		opts = append(opts, option.WithJSONSet(k, v))
 	})
 
@@ -495,6 +498,15 @@ func (s *Stream) Next() bool {
 	}
 
 	return s.finalChunk != nil
+}
+
+func isThinkingExtraParam(key string) bool {
+	return key == "enable_thinking" ||
+		key == "reasoning_effort" ||
+		key == "thinking" ||
+		strings.HasPrefix(key, "thinking.") ||
+		key == "reasoning" ||
+		strings.HasPrefix(key, "reasoning.")
 }
 
 func flattenMap(prefix string, m map[string]any, fn func(k string, v any)) {

@@ -1,8 +1,6 @@
 package app
 
 import (
-	"encoding/json"
-
 	tea "charm.land/bubbletea/v2"
 	"github.com/panjie/mods/internal/contextplan"
 	"github.com/panjie/mods/internal/proto"
@@ -16,8 +14,8 @@ func (m *Mods) compactToolLoopCmd(runner *streamRunner) tea.Cmd {
 		return nil
 	}
 	view := conversationalMessagesForCompaction(m.messages)
-	encoded, err := json.Marshal(view)
-	if err != nil || len(encoded) <= m.Config.ContextMaxBytes {
+	viewBytes := compactionTextBytes(view)
+	if viewBytes <= m.Config.ContextMaxBytes {
 		return nil
 	}
 	original := m.Messages()
@@ -30,8 +28,17 @@ func (m *Mods) compactToolLoopCmd(runner *streamRunner) tea.Cmd {
 		}
 	}
 	cut := contextplan.ToolPrefix(history)
-	if cut <= len(m.compactedPrefix) {
+	if cut <= len(m.compactedPrefix) || cut <= m.compactedSkippedCut {
 		return nil
+	}
+	// When a prior summary already exists, require meaningful newly compactable
+	// text growth so small follow-up tool calls do not trigger a remote summary
+	// request after every single batch.
+	if len(m.compactedPrefix) > 0 {
+		minGrowth := min(max(m.Config.ContextMaxBytes/4, 1), 16*1024)
+		if compactionTextBytes(history[len(m.compactedPrefix):cut]) < minGrowth {
+			return nil
+		}
 	}
 	// Keep the current user's literal input, including media, outside the summary.
 	var current []proto.Message
@@ -43,7 +50,7 @@ func (m *Mods) compactToolLoopCmd(runner *streamRunner) tea.Cmd {
 			break
 		}
 	}
-	worker := &Mods{ctx: runner.ctx, Config: m.Config,
+	worker := &Mods{ctx: runner.ctx, Config: m.Config, db: m.db,
 		compactedPrefix: cloneCompletionMessages(m.compactedPrefix), compactedText: m.compactedText}
 	m.setActiveOperation("Compacting conversation context…")
 	return func() tea.Msg {
@@ -56,11 +63,10 @@ func (m *Mods) compactToolLoopCmd(runner *streamRunner) tea.Cmd {
 			worker.compactedRetained = len(current)
 		}
 		if err == nil {
-			compacted, marshalErr := json.Marshal(conversationalMessagesForCompaction(worker.messages))
-			if marshalErr != nil {
-				err = marshalErr
-			} else if len(compacted) >= len(encoded) {
+			compactedBytes := compactionTextBytes(conversationalMessagesForCompaction(worker.messages))
+			if compactedBytes >= viewBytes {
 				worker.messages = nil // Retaining the literal input can outweigh the summary's savings.
+				worker.compactedSkippedCut = cut
 			}
 		}
 		return streamEventMsg{kind: streamEventCompacted, runner: runner, compaction: worker, err: err}
@@ -93,10 +99,14 @@ func (m *Mods) handleContextCompacted(msg streamEventMsg) tea.Cmd {
 	}
 	worker := msg.compaction
 	if worker.messages == nil {
+		if worker.compactedSkippedCut > m.compactedSkippedCut {
+			m.compactedSkippedCut = worker.compactedSkippedCut
+		}
 		return msg.runner.receiveCmd()
 	}
 	m.compactedPrefix, m.compactedText = worker.compactedPrefix, worker.compactedText
 	m.compactedRetained = worker.compactedRetained
+	m.compactedSkippedCut = 0
 	m.messages = worker.messages
 	m.transcript.Replace(m.messages)
 	if m.historyArchive != nil {

@@ -100,12 +100,16 @@ func (s *imageSearchState) find(ctx context.Context, root string, safeDirs []str
 		}
 		s.scans[hex.EncodeToString(nonce[:])] = scan
 	}
-	for dir, previous := range scan.visited {
-		current, err := os.Stat(dir)
+	// Re-validate only directories still active on the scan stack so
+	// pagination does not re-stat every already-finished directory in O(D^2)
+	// or fail when an unrelated popped directory's mtime changes.
+	for _, frame := range scan.stack {
+		previous := scan.visited[frame.path]
+		current, err := os.Stat(frame.path)
 		if err != nil || !sameImageFileVersion(previous, current) {
 			scan.invalid = true
 			scan.issues++
-			return "", fmt.Errorf("directory changed during image scan: %s; restart enumeration", dir)
+			return "", fmt.Errorf("directory changed during image scan: %s; restart enumeration", frame.path)
 		}
 	}
 	page := imageScanPage{Paths: []string{}, Kinds: map[string]string{}}
@@ -126,6 +130,10 @@ func (s *imageSearchState) find(ctx context.Context, root string, safeDirs []str
 		candidate := filepath.Join(frame.path, entry.Name())
 		if entry.IsDir() {
 			if !scan.recursive {
+				continue
+			}
+			switch entry.Name() {
+			case ".git", "node_modules", "vendor":
 				continue
 			}
 			// Re-resolve each directory in case it changed to an escaping symlink.

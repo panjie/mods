@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type Styles struct {
@@ -69,6 +70,25 @@ type InteractionStyles struct {
 	Info         lipgloss.Style
 	Success      lipgloss.Style
 	NerdGlyphs   bool
+}
+
+// RenderStatus paints the live operation and its hints as a single full-width band.
+func (s InteractionStyles) RenderStatus(footer string, width int) string {
+	p := s.Palette
+	if footer == "" || width <= 0 || p.Surface == nil {
+		return footer
+	}
+	if p.Text == nil {
+		p.Text = contrastForeground(p.Surface)
+	}
+	base := ansi.Style{}.ForegroundColor(p.Text).BackgroundColor(p.Surface)
+	lines := strings.Split(footer, "\n")
+	for i, line := range lines {
+		// Nested spinner, operation and hint styles reset the background too.
+		line = strings.ReplaceAll(line, ansi.ResetStyle, ansi.ResetStyle+base.String())
+		lines[i] = base.Styled(line + strings.Repeat(" ", max(0, width-ansi.StringWidth(line))))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func MakeStyles(isDark bool) (s Styles) {

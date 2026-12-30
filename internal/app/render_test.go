@@ -851,6 +851,8 @@ func TestActivityFooterUsesOneIndicatorAndFitsTerminal(t *testing.T) {
 	m.anim = NewAnim(m.Styles)
 	m.width = 80
 	require.Contains(t, ansi.Strip(m.statusFooterView()), "Connecting")
+	require.Equal(t, "answer\n\n"+m.statusFooterView(), m.renderWithOperation("answer\n"))
+	require.Equal(t, m.statusFooterView(), m.renderWithOperation(""))
 	m.responseOutputStarted = true
 	require.Contains(t, ansi.Strip(m.statusFooterView()), "Generating")
 	m.setActiveOperation("Shell: go test ./...")
@@ -908,12 +910,16 @@ func TestRuntimeUIGridAlignmentAndDuplicateSuppression(t *testing.T) {
 	require.Len(t, lines, 2)
 	require.True(t, strings.HasPrefix(lines[0], "  ⠋ powershell 测试 GitHub 候选 IP 延迟"), "got %q", lines[0])
 	require.True(t, strings.HasPrefix(lines[1], "    Ctrl+O expand"), "got %q", lines[1])
+	for _, line := range lines {
+		require.Equal(t, m.width, ansi.StringWidth(line))
+	}
 
 	// Inline activity block also aligns on column 2 (icon) / column 4 (text).
 	marker, ok := m.trailingToolResultBlockMarker()
 	require.True(t, ok)
 	activity := ansi.Strip(m.renderActivity(m.activityBlocks[marker]))
 	require.True(t, strings.HasPrefix(activity, "  ✗ 2 tools (1 ok, 1 failed) · powershell 验证 GitHub 最终连通性"), "got %q", activity)
+	require.Equal(t, activity+"\n\n"+footer, ansi.Strip(m.renderWithOperation(activity)))
 
 	// Once a tool finishes and its inline block is already shown above, a trailing
 	// completion status in activeOperation must not duplicate the line in the footer.

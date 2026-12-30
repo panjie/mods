@@ -11,6 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestStatusSurfaceSurvivesNestedStyles(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		s := MakeStyles(dark).Interaction
+		base := ansi.Style{}.ForegroundColor(s.Palette.Text).BackgroundColor(s.Palette.Surface)
+		icon := s.Info.Render("⠋")
+		got := s.RenderStatus(icon+" 执行\n    Ctrl+O", 12)
+		require.Equal(t, base.Styled(icon+base.String()+" 执行      ")+"\n"+base.Styled("    Ctrl+O  "), got)
+		require.Empty(t, s.RenderStatus("", 12))
+	}
+}
+
 func TestInteractionThemePalettes(t *testing.T) {
 	tests := map[string]color.Color{
 		"charm":      lipgloss.Color("#7D56F4"),

@@ -185,11 +185,7 @@ func (m *Mods) renderWithOperation(content string) string {
 	if strings.TrimSpace(content) == "" {
 		return footer
 	}
-	sep := "\n"
-	if m.reviewer.isPending() || m.userInput.isPending() {
-		sep = "\n\n"
-	}
-	return strings.TrimRight(content, "\r\n") + sep + footer
+	return strings.TrimRight(content, "\r\n") + "\n\n" + footer
 }
 
 // footerView composes the persistent plan above the operation status or the
@@ -197,17 +193,11 @@ func (m *Mods) renderWithOperation(content string) string {
 // priority when the terminal cannot fit the full plan.
 func (m *Mods) footerView() string {
 	footer := m.statusFooterView()
-	// Break the shared panel rail before a prompt that needs user action.
-	// Count the blank row in the budget so small terminals still fit.
-	gap := 0
-	if footer != "" && (m.reviewer.isPending() || m.userInput.isPending()) {
-		gap = 1
-	}
 	var plan string
 	if m.todoPanelVisible() {
 		footerHeight := 0
 		if footer != "" {
-			footerHeight = lipgloss.Height(footer) + gap
+			footerHeight = lipgloss.Height(footer) + 1 // blank row below the plan
 		}
 		height := min(8, m.height/3, m.height-footerHeight-3)
 		// Keep short plans fully visible when the terminal has room.
@@ -232,7 +222,7 @@ func (m *Mods) footerView() string {
 	if footer == "" {
 		return plan
 	}
-	return plan + strings.Repeat("\n", 1+gap) + footer
+	return plan + "\n\n" + footer
 }
 
 func (m *Mods) statusFooterView() string {
@@ -284,7 +274,7 @@ func (m *Mods) statusFooterView() string {
 	if hint := m.activityHelp(); hint != "" {
 		footer += "\n" + hint
 	}
-	return strings.TrimPrefix(footer, "\n")
+	return m.Styles.Interaction.RenderStatus(strings.TrimPrefix(footer, "\n"), m.width)
 }
 
 func (m *Mods) hasTrailingToolResultBlock() bool {
